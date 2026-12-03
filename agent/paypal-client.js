@@ -76,6 +76,25 @@ async function getPlan(planId) {
   return api('GET', `/v1/billing/plans/${encodeURIComponent(planId)}`);
 }
 
+// Completed payments for a subscription (newest first). start_time/end_time are
+// required by PayPal; each transaction's `id` is the capture id that the
+// refund endpoint takes.
+async function listTransactions(subscriptionId, sinceDays = 400) {
+  const end = new Date();
+  const start = new Date(end.getTime() - sinceDays * 24 * 3600 * 1000);
+  const r = await api('GET', `/v1/billing/subscriptions/${encodeURIComponent(subscriptionId)}/transactions?start_time=${encodeURIComponent(start.toISOString())}&end_time=${encodeURIComponent(end.toISOString())}`);
+  return (r.transactions || [])
+    .filter(t => t.status === 'COMPLETED')
+    .sort((a, b) => new Date(b.time) - new Date(a.time));
+}
+
+// Full refund of one captured payment (no amount = refund everything left).
+async function refundCapture(captureId, note) {
+  return api('POST', `/v2/payments/captures/${encodeURIComponent(captureId)}/refund`, {
+    note_to_payer: (note || 'Refund per our refund policy').slice(0, 255),
+  });
+}
+
 async function getWebhook(webhookId) {
   return api('GET', `/v1/notifications/webhooks/${encodeURIComponent(webhookId)}`);
 }
@@ -140,8 +159,10 @@ async function createWebhook(url) {
       { name: 'BILLING.SUBSCRIPTION.EXPIRED' },
       { name: 'BILLING.SUBSCRIPTION.SUSPENDED' },
       { name: 'PAYMENT.SALE.COMPLETED' },
+      { name: 'PAYMENT.SALE.REFUNDED' },
+      { name: 'PAYMENT.SALE.REVERSED' },
     ],
   });
 }
 
-module.exports = { getAccessToken, api, getSubscription, cancelSubscription, getPlan, getWebhook, verifyWebhookSignature, createProductAndPlans, createWebhook };
+module.exports = { getAccessToken, api, getSubscription, cancelSubscription, getPlan, listTransactions, refundCapture, getWebhook, verifyWebhookSignature, createProductAndPlans, createWebhook };

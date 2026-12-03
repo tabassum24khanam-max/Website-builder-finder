@@ -1,0 +1,51 @@
+# Deploying LeadHunter AI on Railway (fresh start)
+
+The old Railway project is gone, so everything below is a clean setup. About
+20 minutes. Order matters — the **Volume** step protects your customers' data.
+
+## 1. Create the project
+1. railway.app → **New Project → Deploy from GitHub repo** → pick `website-builder-finder`, branch `claude/inspiring-shannon-crcCD`.
+2. Railway builds from the `Dockerfile` automatically. Health check is `/api/health`.
+
+## 2. Add a Volume (do this before real users sign up)
+Service → **Volumes → New Volume → mount path `/data`**. Without it, every redeploy wipes all users, subscriptions and leads.
+
+## 3. Public domain
+Service → **Settings → Networking → Generate Domain**. Copy the URL (e.g. `https://xxx.up.railway.app`).
+
+## 4. Variables (Service → Variables)
+Required:
+| Name | Value |
+|---|---|
+| `NODE_ENV` | `production` |
+| `OWNER_EMAIL` | your email (the one you want as admin) |
+| `OWNER_PASSWORD` | a long unique password (10+ chars) — this is your admin login |
+| `APP_BASE_URL` | the domain from step 3 |
+
+Strongly recommended:
+| Name | Value |
+|---|---|
+| `GMAIL_APP_PASSWORD` | Gmail app password (myaccount.google.com/apppasswords) — enables password-reset, contact and reply emails |
+| `SERPER_API_KEY` (+ `_2`, `_3`) | lead discovery quality |
+| `DEEPSEEK_API_KEY` or `OPENAI_API_KEY` | AI deep research |
+| `GOOGLE_PLACES_API_KEY` | best phone/website accuracy |
+| `SUPPORT_EMAIL`, `BUSINESS_NAME` | shown on legal pages |
+
+Billing (start in sandbox — leave `PAYPAL_MODE` unset): `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET` from developer.paypal.com (Sandbox tab).
+
+## 5. Log in as owner
+Open the site → **Log in** → your `OWNER_EMAIL` + `OWNER_PASSWORD` → **Owner** in the sidebar. The *Setup checklist* there shows what is still missing.
+Lost access? Change `OWNER_PASSWORD` in Railway, let it redeploy, log in with the new one.
+
+## 6. Set up PayPal (sandbox first)
+Owner → **Generate Product + Plans + Webhook** (needs `APP_BASE_URL` set). Copy the three IDs it prints into Railway as `PAYPAL_PLAN_ID_STARTER`, `PAYPAL_PLAN_ID_PRO`, `PAYPAL_WEBHOOK_ID`. Run it **once** per environment. Test a subscription with a PayPal sandbox buyer account, then cancel and refund it from Owner → Manage.
+
+## 7. Going live with real money
+1. developer.paypal.com → switch to **Live** → create/copy live Client ID + Secret.
+2. In Railway set `PAYPAL_MODE=live`, replace the two credentials, delete the three sandbox IDs.
+3. Redeploy, log in as owner, run **Generate Product + Plans + Webhook** again (live objects are separate), paste the new IDs, redeploy.
+4. Make one real $9 purchase yourself, confirm the plan switches, then refund it from Owner → Manage. Only then announce.
+
+## 8. Before you launch
+- Read `/terms`, `/privacy`, `/refunds` on your live site; have a lawyer skim them.
+- Owner → **Download backup** now and then (and before any migration).

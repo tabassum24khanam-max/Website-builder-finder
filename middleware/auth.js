@@ -11,8 +11,13 @@ function isGuestEmail(email) {
 
 // Single source of truth for "who's the owner" — one env var, no DB flag to
 // drift out of sync. Same check server.js already used for quota bypass.
+// Normalized on both sides: login lowercases/trims what the user types, so a
+// capital letter or stray space in the OWNER_EMAIL variable used to mean you
+// could log in fine but silently never get admin access.
+function normalizeEmail(e) { return String(e || '').trim().toLowerCase(); }
+function ownerEmail() { return normalizeEmail(process.env.OWNER_EMAIL); }
 function isOwnerEmail(email) {
-  return !!process.env.OWNER_EMAIL && email === process.env.OWNER_EMAIL;
+  return !!ownerEmail() && normalizeEmail(email) === ownerEmail();
 }
 
 // Creates a free-tier account with no email/password and logs the current
@@ -84,4 +89,4 @@ function requireOwner(req, res, next) {
   next();
 }
 
-module.exports = { requireAuth, optionalAuth, requireOwner, provisionGuest, isGuestEmail, isOwnerEmail };
+module.exports = { requireAuth, optionalAuth, requireOwner, provisionGuest, isGuestEmail, isOwnerEmail, normalizeEmail, ownerEmail };

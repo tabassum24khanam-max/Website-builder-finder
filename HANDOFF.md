@@ -84,6 +84,14 @@ get a real account silently in the background), Starter ($9/mo), and Pro
 
 ---
 
+> **Update, Dec 2026 (launch-readiness pass).** The Railway project/URL above
+> was found deleted (404). Use **DEPLOY.md** to stand up a fresh one. Added in
+> this pass: owner bootstrap from env vars, password reset by email, rate
+> limiting, subscription lifecycle fixes (cancel keeps access to period end;
+> renewal webhook now matches `billing_agreement_id`; missed webhooks self-heal),
+> refund/chargeback handling, Terms/Privacy/Refund pages, and a real Owner
+> admin panel (grant/revoke/stop renewals/refund/reset link/delete/reply + audit log).
+
 ## 3. CRITICAL: the database (read this before anything else)
 
 The app stores everything — every user, every subscription, every lead — in
@@ -254,8 +262,11 @@ comments; keep it in sync if you add a new one.
 
 | Variable | Required? | What it does |
 |---|---|---|
-| `SESSION_SECRET` | **Yes, verify this is set** | Signs login session cookies. If unset, the app falls back to an insecure hardcoded default (`server.js` logs a warning about this on boot in production). **Check Railway has a real random value here** — this wasn't confirmed during this handoff. |
-| `OWNER_EMAIL` | Yes | The email that gets 👑 Owner access + unlimited quota when they log in/sign up. |
+| `SESSION_SECRET` | Optional | Signs login cookies. If unset, a strong random secret is generated once and stored in `DATA_DIR/.session-secret` (the old insecure hardcoded default is gone). |
+| `OWNER_EMAIL` | Yes | The email that gets 👑 Owner access + unlimited quota. Case/spaces ignored. Public signup cannot register this email. |
+| `OWNER_PASSWORD` | **Yes** | 10+ chars. The owner account is created from `OWNER_EMAIL`+this on every boot if missing, and the password is re-applied whenever you CHANGE this value (emergency recovery: change it, redeploy, log in). A password you later set via "Forgot password" is not overwritten on redeploy unless you change this variable. |
+| `APP_URL` / `APP_BASE_URL` | Yes for billing + reset emails | Public URL of the app. Used for PayPal webhook registration and links in reset emails. |
+| `SUPPORT_EMAIL`, `MAIL_FROM_ADDRESS`, `BUSINESS_NAME`, `LEGAL_JURISDICTION`, `LEGAL_EFFECTIVE_DATE` | Optional | Feed the contact form, the sender address and the Terms/Privacy/Refund pages (`lib/legal.js`). |
 | `DATA_DIR` | Recommended `=/data` | Where the SQLite file lives. Dockerfile already defaults this to `/data`; setting it again in Railway Variables is redundant but harmless. **The Volume mount matters far more than this variable — see section 3.** |
 | `SERPER_API_KEY` | Recommended | Main discovery/enrichment provider (serper.dev). Without it, the app still works via free OpenStreetMap + DuckDuckGo/Bing fallbacks, lower quality. |
 | `SERPER_API_KEY_2`, `SERPER_API_KEY_3`, ... | Optional | Additional Serper accounts. **Exact naming matters**: first one has no number, then `_2`, `_3`, etc. Auto-rotates on quota/auth failure; check which is active anytime in Owner Dashboard → Infrastructure health. |
@@ -265,11 +276,10 @@ comments; keep it in sync if you add a new one.
 | `OPENAI_MODEL` | Optional | Default `gpt-4o-mini`. |
 | `AI_MODE_MODEL` | Optional | Default `gpt-4o` — used specifically for AI Deep Research's judgment calls. |
 | `HUNTER_API_KEY` | Optional | Extra email-finding source (free tier: 25/month). |
-| `GMAIL_APP_PASSWORD` | Recommended | Powers the contact form's email notification AND the low-Serper-key email alert. Without it, contact messages still save to the DB (visible in Owner Dashboard) but no email is sent. |
+| `GMAIL_APP_PASSWORD` | **Needed for password reset** | Powers ALL outgoing email: password-reset links, contact-form notifications, admin replies, low-Serper-key alerts. Without it nothing is emailed (owner can still make a reset link by hand in Owner → Manage). |
 | `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET` | Required for billing | See section 6. |
 | `PAYPAL_MODE` | Optional | `live` for real money; anything else (or unset) = sandbox. Defaults safe (sandbox). |
 | `PAYPAL_PLAN_ID_STARTER`, `PAYPAL_PLAN_ID_PRO`, `PAYPAL_WEBHOOK_ID` | Required for billing | Generated via the Owner Dashboard button or `scripts/paypal-setup.js`. Must belong to the SAME PayPal app as the Client ID/Secret above (sandbox IDs won't work with live credentials or vice versa). |
-| `APP_BASE_URL` | Required for the PayPal webhook | The real public URL of the deployed app, e.g. `https://your-app.up.railway.app`. |
 | `PORT` | No | Railway sets this automatically. Defaults to 3000 locally. |
 | `NODE_ENV` | Recommended `=production` on Railway | Controls whether session cookies are marked `secure`. |
 | `SCRAPE_DELAY_MS` | Optional | Pacing between businesses during a search (default 300ms). |
@@ -337,16 +347,14 @@ Roughly in priority order:
 1. **Verify the Railway Volume is mounted at `/data`.** This is the most
    important one — see section 3. If you already did this, just double-check
    it in Railway's Volumes tab; don't take it on faith.
-2. **Verify `SESSION_SECRET` is set in Railway** to a real random value (not
-   left blank). Ask your AI assistant to generate one if you're not sure how.
+2. **Set `OWNER_PASSWORD`** (and `OWNER_EMAIL`) in Railway Variables — that is how you get into the owner account. See DEPLOY.md.
 3. **Set up more Serper accounts** if you rely on Serper for discovery —
    `SERPER_API_KEY_2`, `_3`, etc. Check which one is currently active anytime
    via Owner Dashboard → Infrastructure health.
 4. **Set `GMAIL_APP_PASSWORD`** in Railway if you want the contact form and
    low-Serper-key alerts to actually email you (they still save to the DB
    either way, visible in the Owner Dashboard).
-5. **Decide the real refund policy** and confirm the wording in the FAQ
-   matches what you actually intend to honor.
+5. **Approve the refund policy** (`/refunds`, text in `lib/legal.js`; FAQ matches it): 7-day money-back on first payment, renewals refundable within 48h if unused, cancel anytime and keep access to period end. Have a lawyer glance over `/terms` and `/privacy` before charging real money — they are a solid SaaS baseline, not legal advice.
 6. **When ready to accept real payments:** follow the "PayPal: sandbox vs.
    live" steps above. Do this deliberately, not by accident — it's the one
    part of this app that touches real money.

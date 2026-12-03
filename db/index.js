@@ -129,6 +129,26 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_contacts_created ON contacts(created_at DESC);
 `);
 
+try { db.exec('ALTER TABLE contacts ADD COLUMN replied_at DATETIME'); } catch (_) {}
+try { db.exec('ALTER TABLE contacts ADD COLUMN reply_text TEXT'); } catch (_) {}
+
+db.exec(`
+  CREATE TABLE IF NOT EXISTS password_resets (
+    token_hash TEXT PRIMARY KEY,
+    user_id    TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    expires_at INTEGER NOT NULL,
+    used       INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE TABLE IF NOT EXISTS admin_actions (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    action         TEXT NOT NULL,
+    target_user_id TEXT,
+    target_email   TEXT,
+    detail         TEXT,
+    created_at     DATETIME DEFAULT CURRENT_TIMESTAMP
+  );
+`);
+
 // Defense in depth against a real billing bug: without this, nothing stopped
 // the same PayPal subscription id from being written onto more than one
 // user's row (one payment upgrading unlimited accounts, or letting anyone
@@ -250,6 +270,18 @@ const q = {
   listContacts: db.prepare('SELECT * FROM contacts ORDER BY created_at DESC'),
   getContactsByEmail: db.prepare('SELECT * FROM contacts WHERE email = ? ORDER BY created_at DESC'),
 
+  insertPasswordReset: db.prepare('INSERT INTO password_resets (token_hash, user_id, expires_at) VALUES (@token_hash, @user_id, @expires_at)'),
+  getPasswordReset: db.prepare('SELECT * FROM password_resets WHERE token_hash = ?'),
+  markPasswordResetUsed: db.prepare('UPDATE password_resets SET used = 1 WHERE token_hash = ?'),
+  invalidateUserResets: db.prepare('UPDATE password_resets SET used = 1 WHERE user_id = ?'),
+  updateUserPassword: db.prepare('UPDATE users SET password_hash = ? WHERE id = ?'),
+  deleteSessionsForUser: db.prepare('DELETE FROM sessions WHERE data LIKE ?'),
+
+  insertAdminAction: db.prepare('INSERT INTO admin_actions (action, target_user_id, target_email, detail) VALUES (@action, @target_user_id, @target_email, @detail)'),
+  listAdminActions: db.prepare('SELECT * FROM admin_actions ORDER BY id DESC LIMIT 100'),
+  getContactById: db.prepare('SELECT * FROM contacts WHERE id = ?'),
+  markContactReplied: db.prepare('UPDATE contacts SET replied_at = CURRENT_TIMESTAMP, reply_text = @reply_text WHERE id = @id'),
+
   incrementAIUsage: db.prepare(`
     UPDATE subscriptions
     SET ai_searches_used = ai_searches_used + 1, updated_at = CURRENT_TIMESTAMP
@@ -272,10 +304,57 @@ const q = {
   countAllLeads: db.prepare(`SELECT COUNT(*) n FROM leads`),
   listUsersForOwner: db.prepare(`
     SELECT u.id, u.email, u.created_at,
-           s.tier, s.status, s.searches_used, s.searches_used_lifetime, s.ai_searches_used
+           s.tier, s.status, s.searches_used, s.searches_used_lifetime, s.ai_searches_used,
+           s.period_end, s.paypal_subscription_id
     FROM users u LEFT JOIN subscriptions s ON s.user_id = u.id
     ORDER BY u.created_at DESC LIMIT 500
   `),
 };
 
-module.exports = { db, q };
+
+// ─── Subscription lifecycle ──────────────────────────────────────────────────
+// Every read of a subscription goes through here so a plan's real state is
+// always applied lazily, no matter which code path asked:
+//  • cancelled / comped plans keep their tier until period_end, then drop to
+//    free ("cancel anytime, keep what you paid for") — see routes/billing.js
+//  • an ACTIVE PayPal plan whose renewal webhook never arrived rolls forward a
+//    month and gets fresh quotas, instead of locking a paying customer out or
+//    (the old behaviour) re-zeroing usage on every single request forever.
+const rawGetSub = q.getSubscriptionByUserId;
+function advanceMonths(iso, now) {
+  const d = new Date(iso);
+  for (let i = 0; i < 120 && d <= now; i++) d.setUTCMonth(d.getUTCMonth() + 1);
+  return d.toISOString();
+}
+q.getSubscriptionByUserId = {
+  get(userId) {
+    const sub = rawGetSub.get(userId);
+    if (!sub || sub.tier === 'free' || !sub.period_end) return sub;
+    const now = new Date();
+    if (new Date(sub.period_end) > now) return sub;
+    if (sub.status === 'cancelled' || sub.status === 'comped') {
+      db.prepare("UPDATE subscriptions SET tier='free', status='ended', period_start=NULL, period_end=NULL, updated_at=CURRENT_TIMESTAMP WHERE user_id=?").run(userId);
+      return rawGetSub.get(userId);
+    }
+    if (sub.status === 'active' && sub.paypal_subscription_id) {
+      db.prepare("UPDATE subscriptions SET period_start=?, period_end=?, searches_used=0, ai_searches_used=0, updated_at=CURRENT_TIMESTAMP WHERE user_id=?")
+        .run(now.toISOString(), advanceMonths(sub.period_end, now), userId);
+      return rawGetSub.get(userId);
+    }
+    return sub;
+  },
+};
+
+// Removes a user and everything of theirs. Searches have no FK to users, so
+// they (and their leads, via cascade) are deleted explicitly.
+const deleteUserCompletely = db.transaction((userId) => {
+  db.prepare('DELETE FROM searches WHERE user_id = ?').run(userId);
+  db.prepare('DELETE FROM sessions WHERE data LIKE ?').run(`%"userId":"${userId}"%`);
+  db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+});
+
+function logAdminAction(action, user, detail) {
+  q.insertAdminAction.run({ action, target_user_id: user ? user.id : null, target_email: user ? user.email : null, detail: detail ? String(detail).slice(0, 500) : null });
+}
+
+module.exports = { db, q, dataDir, deleteUserCompletely, logAdminAction };

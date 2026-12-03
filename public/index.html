@@ -1368,6 +1368,9 @@
       <a href="#" onclick="landingTryFree();return false;">Try free</a>
       <a href="#" onclick="openUpgrade();return false;">Pricing</a>
       <a href="#" onclick="openContactForm();return false;">Help</a>
+      <a href="/terms" target="_blank">Terms</a>
+      <a href="/privacy" target="_blank">Privacy</a>
+      <a href="/refunds" target="_blank">Refunds</a>
     </div>
     © 2026 LeadHunter AI. All rights reserved.
   </div>
@@ -1391,19 +1394,21 @@
       <a href="#" id="auth-gate-close" onclick="closeAuthGate();return false;" style="position:absolute;top:20px;right:28px;color:var(--text-dim);font-size:18px;text-decoration:none;">✕</a>
       <div class="form-title" id="auth-gate-title">Log In</div>
       <div class="form-subtitle" id="auth-gate-subtitle" style="display:none;"></div>
-      <div class="form-group" style="margin-bottom:14px;">
+      <div class="form-group" id="auth-email-group" style="margin-bottom:14px;">
         <label class="form-label">Email</label>
         <input type="email" id="auth-email" placeholder="you@example.com" onkeydown="if(event.key==='Enter')submitAuth();">
       </div>
-      <div class="form-group">
-        <label class="form-label">Password</label>
+      <div class="form-group" id="auth-password-group">
+        <label class="form-label" id="auth-password-label">Password</label>
         <input type="password" id="auth-password" placeholder="At least 8 characters" oninput="updatePasswordStrength()" onkeydown="if(event.key==='Enter')submitAuth();">
         <div class="pw-strength" id="pw-strength" style="display:none;">
           <div class="pw-strength-seg"></div><div class="pw-strength-seg"></div><div class="pw-strength-seg"></div><div class="pw-strength-seg"></div>
         </div>
         <div class="pw-strength-label" id="pw-strength-label"></div>
       </div>
+      <div id="auth-forgot-row" style="text-align:right;margin-top:8px;font-size:13px;"><a href="#" onclick="setAuthMode('forgot');return false;" style="color:var(--text-dim);">Forgot password?</a></div>
       <div id="auth-error" style="color:var(--red);font-size:13px;margin:12px 0 0;display:none;"></div>
+      <div id="auth-info" style="color:var(--green);font-size:13px;margin:12px 0 0;display:none;"></div>
       <button class="btn btn-amber" id="auth-submit-btn" style="width:100%;margin-top:18px;" onclick="submitAuth()">Log In</button>
       <div style="text-align:center;margin-top:14px;font-size:13px;color:var(--text-dim);" id="auth-toggle-row">
         <span id="auth-toggle-text">No account?</span>
@@ -1411,6 +1416,10 @@
       </div>
       <div class="auth-guest-link" id="auth-guest-row">
         <a href="#" onclick="continueAsGuestFromAuth();return false;" style="color:var(--text-dim);text-decoration:underline;">Or continue as guest — no signup needed</a>
+      </div>
+      <div id="auth-legal" style="text-align:center;margin-top:18px;font-size:12px;color:var(--text-dim);">
+        By continuing you agree to our <a href="/terms" target="_blank" style="color:var(--text-dim);text-decoration:underline;">Terms</a>
+        and <a href="/privacy" target="_blank" style="color:var(--text-dim);text-decoration:underline;">Privacy Policy</a>.
       </div>
     </div>
   </div>
@@ -1496,7 +1505,9 @@
         <div>• Cancel anytime</div>
         <div>• No lock-in</div>
         <div>• Monthly quota resets each billing cycle</div>
-        <div>• 24/7 support</div>
+        <div>• Email support</div>
+        <div>• <a href="/refunds" target="_blank" style="color:var(--text-dim);">7-day money-back guarantee</a></div>
+        <div>• <a href="/terms" target="_blank" style="color:var(--text-dim);">Terms</a> · <a href="/privacy" target="_blank" style="color:var(--text-dim);">Privacy</a></div>
       </div>
     </div>
   </div>
@@ -1911,6 +1922,8 @@
         <div class="panel-header"><span class="panel-title">Infrastructure health</span></div>
         <div style="font-size:12px;font-weight:600;color:var(--text-dim);margin-bottom:8px;text-transform:uppercase;letter-spacing:0.4px;">Serper accounts</div>
         <div id="owner-serper-accounts" style="display:flex;flex-direction:column;gap:6px;margin-bottom:20px;"></div>
+        <div style="font-size:12px;font-weight:600;color:var(--text-dim);margin-bottom:8px;text-transform:uppercase;letter-spacing:0.4px;">Setup checklist</div>
+        <div id="owner-setup-status" style="display:flex;flex-direction:column;gap:6px;margin-bottom:20px;"></div>
         <div style="font-size:12px;font-weight:600;color:var(--text-dim);margin-bottom:8px;text-transform:uppercase;letter-spacing:0.4px;">PayPal</div>
         <div id="owner-paypal-status" style="display:flex;flex-direction:column;gap:6px;margin-bottom:14px;"></div>
         <button class="btn btn-ghost btn-sm" onclick="runPaypalSetup()">⚙ Generate Product + Plans + Webhook</button>
@@ -1919,10 +1932,12 @@
       </div>
 
       <div class="panel">
-        <div class="panel-header"><span class="panel-title">Users</span></div>
+        <div class="panel-header"><span class="panel-title">Users</span>
+          <input type="search" id="owner-user-search" placeholder="Search email…" oninput="renderOwnerUsers()" style="margin-left:auto;padding:6px 10px;background:var(--surface2);border:1px solid var(--border);border-radius:6px;color:var(--text);font-family:inherit;font-size:13px;max-width:220px;">
+        </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Email</th><th>Tier</th><th>Status</th><th>Searches used</th><th>AI used</th><th>Joined</th></tr></thead>
+            <thead><tr><th>Email</th><th>Plan</th><th>Status</th><th>Ends / renews</th><th>Searches</th><th>AI</th><th>Joined</th><th></th></tr></thead>
             <tbody id="owner-users-tbody"></tbody>
           </table>
         </div>
@@ -1939,6 +1954,26 @@
           <div class="empty-icon">✉️</div>
           <div class="empty-title">No messages yet</div>
         </div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-header"><span class="panel-title">Admin activity log</span></div>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>When</th><th>Action</th><th>Customer</th><th>Detail</th></tr></thead>
+            <tbody id="owner-audit-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="modal-overlay" id="owner-user-modal" onclick="if(event.target===this)closeOwnerUser();">
+      <div class="modal" style="max-width:520px;">
+        <div class="modal-header">
+          <div><div class="modal-title" id="owner-user-title">Customer</div><div class="modal-sub" id="owner-user-sub"></div></div>
+          <button class="btn btn-ghost btn-sm" onclick="closeOwnerUser()">✕</button>
+        </div>
+        <div style="padding:18px 20px;display:flex;flex-direction:column;gap:10px;" id="owner-user-body"></div>
       </div>
     </div>
 
@@ -3398,40 +3433,180 @@ async function loadOwnerData() {
   }).catch(e => { statsEl.innerHTML = `<div class="text-dim" style="font-size:13px;">Could not load stats: ${escHtml(e.message)}</div>`; });
 
   apiFetch('/api/owner/users').then(r => r.json()).then(users => {
-    const tbody = document.getElementById('owner-users-tbody');
-    const usersEmpty = document.getElementById('owner-users-empty');
-    const realUsers = users.filter(u => !u.isGuest);
-    usersEmpty.style.display = realUsers.length ? 'none' : 'block';
-    tbody.innerHTML = realUsers.map(u => `
-      <tr>
-        <td>${escHtml(u.email)}</td>
-        <td style="text-transform:capitalize;">${escHtml(u.tier || 'free')}</td>
-        <td>${escHtml(u.status || '—')}</td>
-        <td>${u.searches_used_lifetime ?? 0}</td>
-        <td>${u.ai_searches_used ?? 0}</td>
-        <td>${u.created_at ? new Date(u.created_at).toLocaleDateString() : '—'}</td>
-      </tr>
-    `).join('');
+    ownerUsers = users.filter(u => !u.isGuest);
+    renderOwnerUsers();
   }).catch(() => {});
 
-  apiFetch('/api/owner/messages').then(r => r.json()).then(messages => {
+  loadOwnerMessages();
+  loadOwnerAudit();
+
+  apiFetch('/api/owner/billing-health').then(r => r.json()).then(renderOwnerHealth).catch(e => {
+    document.getElementById('owner-serper-accounts').innerHTML = `<div class="text-dim" style="font-size:13px;">Could not load health data: ${escHtml(e.message)}</div>`;
+  });
+}
+
+let ownerUsers = [];
+let ownerMessages = [];
+
+function fmtDate(iso) { return iso ? new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '—'; }
+
+function renderOwnerUsers() {
+  const tbody = document.getElementById('owner-users-tbody');
+  const empty = document.getElementById('owner-users-empty');
+  const term = (document.getElementById('owner-user-search').value || '').trim().toLowerCase();
+  const rows = ownerUsers.filter(u => !term || u.email.toLowerCase().includes(term));
+  empty.style.display = rows.length ? 'none' : 'block';
+  tbody.innerHTML = rows.map(u => `
+    <tr>
+      <td>${escHtml(u.email)}</td>
+      <td style="text-transform:capitalize;">${escHtml(u.tier || 'free')}</td>
+      <td>${escHtml(u.status || '—')}</td>
+      <td>${(u.tier && u.tier !== 'free') ? fmtDate(u.period_end) : '—'}</td>
+      <td>${u.searches_used_lifetime ?? 0}</td>
+      <td>${u.ai_searches_used ?? 0}</td>
+      <td>${fmtDate(u.created_at)}</td>
+      <td>${u.isOwner ? '' : `<button class="btn btn-ghost btn-sm" onclick="openOwnerUser('${escHtml(u.id)}')">Manage</button>`}</td>
+    </tr>
+  `).join('');
+}
+
+async function ownerCall(method, path, body) {
+  const res = await apiFetch('/api/owner' + path, { method, body: body ? JSON.stringify(body) : undefined });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Request failed');
+  return data;
+}
+
+function closeOwnerUser() { document.getElementById('owner-user-modal').classList.remove('open'); }
+
+function openOwnerUser(id) {
+  const u = ownerUsers.find(x => x.id === id);
+  if (!u) return;
+  const paid = u.tier && u.tier !== 'free';
+  document.getElementById('owner-user-title').textContent = u.email;
+  document.getElementById('owner-user-sub').textContent = `${u.tier || 'free'} · ${u.status || '—'}${paid && u.period_end ? ' · until ' + fmtDate(u.period_end) : ''}${u.paypal_subscription_id ? ' · PayPal sub' : ''}`;
+  const btn = (label, fn, danger) => `<button class="btn ${danger ? 'btn-ghost' : 'btn-ghost'}" style="justify-content:flex-start;${danger ? 'color:var(--red);' : ''}" onclick="${fn}">${label}</button>`;
+  const hint = (t) => `<div style="font-size:11.5px;color:var(--text-muted);margin:-4px 0 4px 2px;">${t}</div>`;
+  document.getElementById('owner-user-body').innerHTML = `
+    <div id="owner-user-msg" style="display:none;font-size:13px;padding:10px 12px;border-radius:6px;background:var(--surface2);"></div>
+    ${btn('🎁 Give free plan…', `ownerGrant('${id}')`)}${hint('Starter or Pro for N months, no payment (testing, partners, goodwill).')}
+    ${btn('🔑 Make password-reset link', `ownerResetLink('${id}')`)}${hint('For "I can\'t log in". Link is shown here and emailed if email is set up.')}
+    ${paid && u.paypal_subscription_id ? btn('⏹ Stop renewals (keep access to period end)', `ownerAct('${id}','cancel-subscription','Stop this customer\'s renewals? They keep access until the period ends.')`) : ''}
+    ${paid && u.paypal_subscription_id ? btn('💸 Refund last payment + end plan', `ownerAct('${id}','refund','Refund their most recent PayPal payment IN FULL, cancel the subscription and end their paid access now? This moves real money.')`, true) : ''}
+    ${paid ? btn('⛔ Remove paid plan now', `ownerAct('${id}','revoke','Remove their paid plan immediately (no refund)? Any PayPal subscription is cancelled first.')`, true) : ''}
+    ${btn('🗑 Delete account…', `ownerDelete('${id}')`, true)}`;
+  document.getElementById('owner-user-modal').classList.add('open');
+}
+
+function ownerMsg(text, ok) {
+  const el = document.getElementById('owner-user-msg');
+  el.style.display = 'block';
+  el.style.color = ok === false ? 'var(--red)' : 'var(--text)';
+  el.style.whiteSpace = 'pre-wrap';
+  el.style.wordBreak = 'break-all';
+  el.textContent = text;
+}
+
+async function ownerRefreshUsers() {
+  const users = await apiFetch('/api/owner/users').then(r => r.json());
+  ownerUsers = users.filter(u => !u.isGuest);
+  renderOwnerUsers();
+  loadOwnerAudit();
+}
+
+async function ownerAct(id, action, confirmText) {
+  if (!confirm(confirmText)) return;
+  ownerMsg('Working…');
+  try {
+    const r = await ownerCall('POST', `/users/${id}/${action}`, {});
+    ownerMsg('Done.' + (r.refunded ? ' Refunded ' + r.refunded + '.' : '') + (r.warning ? '\n⚠️ ' + r.warning : ''), !r.warning);
+    await ownerRefreshUsers();
+  } catch (e) { ownerMsg('❌ ' + e.message, false); }
+}
+
+async function ownerGrant(id) {
+  const tier = (prompt('Which plan? Type starter or pro', 'pro') || '').trim().toLowerCase();
+  if (!tier) return;
+  const months = parseInt(prompt('How many months? (1–24)', '1'), 10);
+  if (!months) return;
+  try {
+    const r = await ownerCall('POST', `/users/${id}/grant`, { tier, months });
+    ownerMsg(`Done — ${tier} until ${fmtDate(r.until)}.`);
+    await ownerRefreshUsers();
+  } catch (e) { ownerMsg('❌ ' + e.message, false); }
+}
+
+async function ownerResetLink(id) {
+  try {
+    const r = await ownerCall('POST', `/users/${id}/reset-link`, {});
+    ownerMsg((r.emailed ? 'Emailed to the customer. ' : 'Email is not set up — send this link to the customer yourself. ') + 'Valid for 1 hour:\n' + r.link);
+    loadOwnerAudit();
+  } catch (e) { ownerMsg('❌ ' + e.message, false); }
+}
+
+async function ownerDelete(id) {
+  const u = ownerUsers.find(x => x.id === id);
+  const typed = prompt(`PERMANENTLY delete ${u.email} and all their searches and leads?\nType the email to confirm:`);
+  if (!typed) return;
+  try {
+    await ownerCall('DELETE', `/users/${id}`, { confirmEmail: typed });
+    closeOwnerUser();
+    showToast('info', '🗑', 'Account deleted.');
+    await ownerRefreshUsers();
+  } catch (e) { ownerMsg('❌ ' + e.message, false); }
+}
+
+function loadOwnerMessages() {
+  return apiFetch('/api/owner/messages').then(r => r.json()).then(messages => {
+    ownerMessages = messages;
     const msgList = document.getElementById('owner-messages-list');
     const msgEmpty = document.getElementById('owner-messages-empty');
     msgEmpty.style.display = messages.length ? 'none' : 'block';
     msgList.innerHTML = messages.map(m => `
       <div class="panel" style="padding:14px 16px;">
-        <div style="display:flex;justify-content:space-between;font-size:12.5px;color:var(--text-dim);margin-bottom:6px;">
-          <strong style="color:var(--text);">${escHtml(m.name || 'Anonymous')}</strong> &middot; ${escHtml(m.email || '')}
+        <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12.5px;color:var(--text-dim);margin-bottom:6px;">
+          <span><strong style="color:var(--text);">${escHtml(m.name || 'Anonymous')}</strong> &middot; ${escHtml(m.email || '')}</span>
           <span>${m.created_at ? new Date(m.created_at).toLocaleString() : ''}</span>
         </div>
         <div style="font-size:13px;color:var(--text);white-space:pre-wrap;">${escHtml(m.message || '')}</div>
+        ${m.replied_at ? `<div style="margin-top:8px;font-size:12px;color:var(--green);">✓ Replied ${new Date(m.replied_at).toLocaleDateString()}</div>` : ''}
+        <div style="margin-top:10px;">
+          <button class="btn btn-ghost btn-sm" onclick="toggleReply('${escHtml(m.id)}')">${m.replied_at ? 'Reply again' : 'Reply'}</button>
+          <div id="reply-box-${escHtml(m.id)}" style="display:none;margin-top:8px;">
+            <textarea id="reply-text-${escHtml(m.id)}" rows="4" placeholder="Write your reply…" style="width:100%;padding:10px;background:var(--surface2);border:1px solid var(--border);border-radius:6px;color:var(--text);font-family:inherit;"></textarea>
+            <button class="btn btn-amber btn-sm" style="margin-top:6px;" onclick="sendReply('${escHtml(m.id)}')">Send reply</button>
+            <span id="reply-status-${escHtml(m.id)}" style="font-size:12px;margin-left:8px;"></span>
+          </div>
+        </div>
       </div>
     `).join('');
   }).catch(() => {});
+}
 
-  apiFetch('/api/owner/billing-health').then(r => r.json()).then(renderOwnerHealth).catch(e => {
-    document.getElementById('owner-serper-accounts').innerHTML = `<div class="text-dim" style="font-size:13px;">Could not load health data: ${escHtml(e.message)}</div>`;
-  });
+function toggleReply(id) {
+  const box = document.getElementById('reply-box-' + id);
+  box.style.display = box.style.display === 'none' ? 'block' : 'none';
+}
+
+async function sendReply(id) {
+  const text = document.getElementById('reply-text-' + id).value.trim();
+  const st = document.getElementById('reply-status-' + id);
+  if (!text) { st.style.color = 'var(--red)'; st.textContent = 'Write a reply first.'; return; }
+  st.style.color = 'var(--text-dim)'; st.textContent = 'Sending…';
+  try {
+    await ownerCall('POST', `/messages/${id}/reply`, { text });
+    showToast('success', '✅', 'Reply sent.');
+    await loadOwnerMessages();
+    loadOwnerAudit();
+  } catch (e) { st.style.color = 'var(--red)'; st.textContent = e.message; }
+}
+
+function loadOwnerAudit() {
+  return apiFetch('/api/owner/audit').then(r => r.json()).then(rows => {
+    const tb = document.getElementById('owner-audit-tbody');
+    if (!Array.isArray(rows) || !rows.length) { tb.innerHTML = '<tr><td colspan="4" style="color:var(--text-dim);">Nothing yet — actions you take on customers will be listed here.</td></tr>'; return; }
+    tb.innerHTML = rows.map(r => `<tr><td>${new Date(String(r.created_at).replace(' ', 'T') + 'Z').toLocaleString()}</td><td>${escHtml(r.action)}</td><td>${escHtml(r.target_email || '')}</td><td>${escHtml(r.detail || '')}</td></tr>`).join('');
+  }).catch(() => {});
 }
 
 function healthRow(ok, label, detail) {
@@ -3472,6 +3647,16 @@ function renderOwnerHealth(health) {
       healthRow(!!(p.webhook && p.webhook.ok), 'Webhook', p.webhook && p.webhook.ok ? p.webhook.url : (p.webhook && p.webhook.error) || 'not checked'),
     ].join('');
   }
+  // Email + core config (no secrets shown — only whether each is set).
+  const m = health.mail || {}, c = health.config || {};
+  const setupEl = document.getElementById('owner-setup-status');
+  if (setupEl) setupEl.innerHTML = [
+    healthRow(!!m.configured, 'Email sending', m.configured ? 'on — ' + m.from : 'OFF — set GMAIL_APP_PASSWORD (no password-reset or reply emails until then)'),
+    healthRow(!!c.appUrlSet, 'Public app URL', c.appUrlSet ? 'set' : 'not set — set APP_URL so reset links point at your site'),
+    healthRow(!!c.ownerPasswordSet, 'Owner password variable', c.ownerPasswordSet ? 'set' : 'OWNER_PASSWORD not set'),
+    healthRow(true, 'Session secret', c.sessionSecretFromEnv ? 'from SESSION_SECRET' : 'auto-generated on disk (fine while the disk persists)'),
+    healthRow(c.persistentDisk && c.persistentDisk !== '(repo folder)', 'Data folder', c.persistentDisk || ''),
+  ].join('');
 }
 
 // Creates a NEW PayPal Product + Starter/Pro Plans + webhook subscription
@@ -4140,20 +4325,39 @@ document.addEventListener('keydown', e => {
 let authMode = 'login';
 let authGateReturnTo = 'app'; // 'app' | 'landing' — where closeAuthGate() goes back to
 
+let resetToken = null; // set when the page was opened from an emailed reset link
+
 function setAuthMode(mode) {
   authMode = mode;
-  const title = { login: 'Log In', signup: 'Sign Up', claim: 'Save My Leads' }[mode];
-  const subtitle = mode === 'claim' ? 'Add an email + password to keep this session\'s leads and searches under your own login.' : '';
+  const title = { login: 'Log In', signup: 'Sign Up', claim: 'Save My Leads', forgot: 'Reset your password', reset: 'Choose a new password' }[mode];
+  const subtitle = {
+    claim: 'Add an email + password to keep this session\'s leads and searches under your own login.',
+    forgot: 'Enter your account email and we\'ll send you a reset link.',
+    reset: 'Pick a new password for your account.',
+  }[mode] || '';
+  const btn = { login: 'Log In', claim: 'Save & Continue', signup: 'Sign Up', forgot: 'Send reset link', reset: 'Save new password' }[mode];
+  const authish = mode === 'login' || mode === 'signup';
   document.getElementById('auth-gate-title').textContent = title;
-  document.getElementById('auth-submit-btn').textContent = mode === 'login' ? 'Log In' : mode === 'claim' ? 'Save & Continue' : 'Sign Up';
+  document.getElementById('auth-submit-btn').textContent = btn;
   const subtitleEl = document.getElementById('auth-gate-subtitle');
   subtitleEl.textContent = subtitle;
   subtitleEl.style.display = subtitle ? 'block' : 'none';
-  document.getElementById('auth-toggle-row').style.display = mode === 'claim' ? 'none' : 'block';
-  document.getElementById('auth-toggle-text').textContent = mode === 'login' ? 'No account?' : 'Already have one?';
-  document.getElementById('auth-toggle-link').textContent = mode === 'login' ? 'Sign up' : 'Log in';
-  document.getElementById('auth-guest-row').style.display = mode === 'claim' ? 'none' : 'block';
+  document.getElementById('auth-email-group').style.display = mode === 'reset' ? 'none' : '';
+  document.getElementById('auth-password-group').style.display = mode === 'forgot' ? 'none' : '';
+  document.getElementById('auth-password-label').textContent = mode === 'reset' ? 'New password' : 'Password';
+  document.getElementById('auth-forgot-row').style.display = mode === 'login' ? 'block' : 'none';
+  const toggleRow = document.getElementById('auth-toggle-row');
+  toggleRow.style.display = (mode === 'claim' || mode === 'reset') ? 'none' : 'block';
+  if (mode === 'forgot') {
+    document.getElementById('auth-toggle-text').textContent = 'Remembered it?';
+    document.getElementById('auth-toggle-link').textContent = 'Back to log in';
+  } else {
+    document.getElementById('auth-toggle-text').textContent = mode === 'login' ? 'No account?' : 'Already have one?';
+    document.getElementById('auth-toggle-link').textContent = mode === 'login' ? 'Sign up' : 'Log in';
+  }
+  document.getElementById('auth-guest-row').style.display = authish ? 'block' : 'none';
   document.getElementById('auth-error').style.display = 'none';
+  document.getElementById('auth-info').style.display = 'none';
   document.getElementById('auth-email').value = '';
   document.getElementById('auth-password').value = '';
   document.getElementById('pw-strength').style.display = 'none';
@@ -4161,7 +4365,7 @@ function setAuthMode(mode) {
 }
 
 function toggleAuthMode() {
-  setAuthMode(authMode === 'login' ? 'signup' : 'login');
+  setAuthMode(authMode === 'signup' ? 'login' : authMode === 'login' ? 'signup' : 'login');
 }
 
 // Purely a UX nudge (colored bar + label) — the server is the real enforcer
@@ -4219,17 +4423,34 @@ async function submitAuth() {
   const email = document.getElementById('auth-email').value.trim();
   const password = document.getElementById('auth-password').value;
   const errEl = document.getElementById('auth-error');
+  const infoEl = document.getElementById('auth-info');
   errEl.style.display = 'none';
+  infoEl.style.display = 'none';
   const btn = document.getElementById('auth-submit-btn');
   btn.disabled = true;
   try {
+    const payload = authMode === 'forgot' ? { email }
+      : authMode === 'reset' ? { token: resetToken, password }
+      : { email, password };
     const res = await fetch(`/api/auth/${authMode}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify(payload),
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) { errEl.textContent = data.error || 'Something went wrong.'; errEl.style.display = 'block'; return; }
+    if (authMode === 'forgot') {
+      infoEl.textContent = data.message || 'If an account exists for that email, a reset link is on its way.';
+      infoEl.style.display = 'block';
+      return;
+    }
+    if (authMode === 'reset') {
+      resetToken = null;
+      setAuthMode('login');
+      infoEl.textContent = 'Password updated. Log in with your new password.';
+      infoEl.style.display = 'block';
+      return;
+    }
     location.reload();
   } catch (e) {
     errEl.textContent = 'Network error — try again.';
@@ -4395,8 +4616,8 @@ const LANDING_FAQS = [
   { q: 'Do I need to sign up to try it?', a: 'No — click "Try free" and you get 5 searches instantly as a guest, no email or card required. Add an email later only if you want to save your leads permanently.' },
   { q: 'What counts as one search?', a: 'One category + location + radius combination. You can tap "Re-search" on the same search a limited number of times (more on higher plans) to dig deeper without spending a new search.' },
   { q: 'What is AI Deep Research?', a: 'Instead of a single lookup, an AI agent visits each business\'s website and socials like a human would, filling in emails and context AI Search alone misses. Available on Starter and Pro.' },
-  { q: 'Can I cancel anytime?', a: 'Yes. Subscriptions are billed monthly via PayPal and can be cancelled anytime from the pricing page — no lock-in contracts.' },
-  { q: 'What if I want a refund?', a: 'Contact us within 7 days of a charge for a full refund, no questions asked.' },
+  { q: 'Can I cancel anytime?', a: 'Yes. Subscriptions are billed monthly via PayPal and can be cancelled anytime from the pricing page. You keep your plan until the end of the period you already paid for, and you are never charged again.' },
+  { q: 'What if I want a refund?', a: 'Yes — email us within 7 days of your first payment for a full refund, no questions asked. Renewals can be refunded within 48 hours if you have not used that month\'s searches. Full details are on our <a href="/refunds" target="_blank">refund policy</a> page.' },
   { q: 'What happens to my guest data if I sign up later?', a: '"Save my leads" upgrades your current guest session into a real login in place — same searches, same history, same account. Nothing is lost.' },
 ];
 
@@ -4603,9 +4824,15 @@ const PRICING_CARDS = [
 // just create a duplicate PayPal subscription and double-bill them), and a
 // tier above their own -> a real Subscribe button (filled in by
 // renderPaypalButton once the SDK has loaded).
-function pricingActionHtml(card, currentTier) {
-  const myRank = PRICING_TIER_RANK[currentTier] ?? 0;
+function pricingActionHtml(card, currentTier, sub) {
+  const cancelled = !!(sub && sub.status === 'cancelled' && currentTier !== 'free');
+  const myRank = cancelled ? 0 : (PRICING_TIER_RANK[currentTier] ?? 0); // a cancelled plan can be re-bought
   const cardRank = PRICING_TIER_RANK[card.key];
+  if (cancelled && card.key === currentTier) {
+    const until = sub.period_end ? new Date(sub.period_end).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }) : '';
+    return `<div style="background:rgba(239,68,68,0.08);color:var(--text);padding:8px 12px;border-radius:6px;font-size:12px;font-weight:600;text-align:center;margin-bottom:10px;border:1px solid rgba(239,68,68,0.25);">Cancelled — active${until ? ' until ' + escHtml(until) : ''}</div>
+      <div id="paypal-btn-${card.key}" style="margin-bottom:24px;min-height:50px;"></div>`;
+  }
   if (cardRank === myRank) {
     return `<div style="background:rgba(240,165,0,0.08);color:var(--amber);padding:8px 12px;border-radius:6px;font-size:12px;font-weight:600;text-align:center;margin-bottom:24px;border:1px solid rgba(240,165,0,0.2);">Your current plan</div>`;
   }
@@ -4615,7 +4842,7 @@ function pricingActionHtml(card, currentTier) {
   return `<div id="paypal-btn-${card.key}" style="margin-bottom:24px;min-height:50px;"></div>`;
 }
 
-function renderPricingCards(currentTier) {
+function renderPricingCards(currentTier, sub) {
   const grid = document.getElementById('pricing-cards-grid');
   grid.innerHTML = PRICING_CARDS.map(card => `
     <div style="background:${card.key === 'pro' ? 'var(--surface2)' : 'var(--surface)'};border:1px solid ${card.border || 'var(--border)'};border-radius:12px;padding:28px;display:flex;flex-direction:column;position:relative;${card.glow ? 'box-shadow:' + card.glow + ';' : ''}">
@@ -4626,7 +4853,7 @@ function renderPricingCards(currentTier) {
       </div>
       <div style="font-size:32px;font-weight:700;color:var(--text);margin-bottom:4px;">${card.price}<span style="font-size:14px;color:var(--text-dim);font-weight:500;">${card.suffix}</span></div>
       <div style="color:var(--text-dim);font-size:12px;margin-bottom:24px;">${card.detail}</div>
-      ${pricingActionHtml(card, currentTier)}
+      ${pricingActionHtml(card, currentTier, sub)}
       <div style="flex:1;border-top:1px solid var(--border);padding-top:24px;">
         <div style="font-size:12px;font-weight:600;color:${card.accent || 'var(--text-dim)'};margin-bottom:12px;">INCLUDES:</div>
         <div style="display:flex;flex-direction:column;gap:10px;font-size:13px;color:${card.key === 'free' ? 'var(--text-dim)' : 'var(--text)'};">
@@ -4644,7 +4871,8 @@ async function openUpgrade() {
   msgEl.style.color = '';
 
   const currentTier = (state.currentUser && state.currentUser.tier) || 'free';
-  renderPricingCards(currentTier);
+  const currentSub = state.currentUser && state.currentUser.subscription;
+  renderPricingCards(currentTier, currentSub);
 
   const cfg = await fetch('/api/config').then(r => r.json());
   if (!cfg.paypalClientId || !cfg.paypalPlans || !cfg.paypalPlans.starter) {
@@ -4663,7 +4891,8 @@ async function openUpgrade() {
 
   // Only tiers renderPricingCards() actually gave a button container to
   // (i.e. strictly above the caller's current tier) get a live PayPal button.
-  const myRank = PRICING_TIER_RANK[currentTier] ?? 0;
+  const cancelledNow = !!(currentSub && currentSub.status === 'cancelled' && currentTier !== 'free');
+  const myRank = cancelledNow ? 0 : (PRICING_TIER_RANK[currentTier] ?? 0);
   if (PRICING_TIER_RANK.starter > myRank) renderPaypalButton('paypal-btn-starter', cfg.paypalPlans.starter);
   if (PRICING_TIER_RANK.pro > myRank) renderPaypalButton('paypal-btn-pro', cfg.paypalPlans.pro);
 }
@@ -4715,7 +4944,7 @@ function renderPaypalButton(containerId, planId) {
 // Cancels the CURRENT paid subscription so a lower tier's card stops showing
 // "you'd double-subscribe" and starts showing a real Subscribe button again.
 async function cancelSubscription() {
-  if (!confirm('Cancel your current paid plan? You will drop to the Free plan immediately.')) return;
+  if (!confirm('Cancel your plan? You keep it until the end of the period you already paid for, and you will not be charged again.')) return;
   const msgEl = document.getElementById('upgrade-msg');
   msgEl.style.color = '';
   msgEl.textContent = 'Cancelling…';
@@ -4724,10 +4953,13 @@ async function cancelSubscription() {
     const res = await fetch('/api/billing/cancel', { method: 'POST' });
     const body = await res.json();
     if (!res.ok) { msgEl.textContent = body.error || 'Could not cancel.'; return; }
-    msgEl.textContent = "Subscription cancelled — you're back on the Free plan.";
+    const until = body.accessUntil ? new Date(body.accessUntil).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }) : null;
+    msgEl.textContent = until
+      ? `Subscription cancelled — you keep your plan until ${until}, then you move to Free. You won't be charged again.`
+      : "Subscription cancelled — you're back on the Free plan.";
     await checkAuth();
-    renderPricingCards('free');
-    showToast('info', 'ℹ️', 'Subscription cancelled — back on Free.');
+    renderPricingCards(state.currentUser.tier, state.currentUser.subscription);
+    showToast('info', 'ℹ️', until ? `Cancelled — plan active until ${until}.` : 'Subscription cancelled — back on Free.');
   } catch (e) {
     msgEl.textContent = 'Network error — try again.';
   }
@@ -4815,6 +5047,15 @@ async function init() {
 }
 
 (async () => {
+  // Opened from an emailed password-reset link (?reset=TOKEN): remove the token
+  // from the address bar straight away, then show the new-password screen.
+  const params = new URLSearchParams(location.search);
+  if (params.get('reset')) {
+    resetToken = params.get('reset');
+    history.replaceState({ screen: 'landing' }, '', location.pathname);
+    openAuthGate('reset', 'landing');
+    return;
+  }
   const user = await checkAuth();
   // Label this first entry without creating a new one, so the very first
   // Back press behaves like normal browsing (nothing pushed yet = leave the

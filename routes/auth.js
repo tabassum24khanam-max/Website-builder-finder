@@ -1,13 +1,35 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
 const { v4: uuid } = require('uuid');
 const { q } = require('../db');
 const { provisionGuest, isGuestEmail, isOwnerEmail } = require('../middleware/auth');
+const { rateLimit } = require('../lib/rate-limit');
+const { sendMail, escapeHtml } = require('../lib/mailer');
+const { appBaseUrl } = require('../lib/app-url');
+
+// The owner account is created ONLY by the boot-time bootstrap (see
+// bootstrapOwner in server.js). Public signup/claim must never be able to
+// register the owner's email — signup doesn't verify email ownership, so on a
+// fresh database whoever got there first would silently become the owner.
+const OWNER_RESERVED = { error: 'That email is reserved. Log in instead.' };
 
 const router = express.Router();
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const BCRYPT_ROUNDS = 12;
+const RESET_TTL_MS = 60 * 60 * 1000; // reset links live for 1 hour
+
+// Brute-force / abuse protection (in-memory, per client IP).
+const loginLimiter  = rateLimit({ windowMs: 15 * 60 * 1000, max: 20, message: 'Too many login attempts. Try again in a few minutes.' });
+const signupLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 15, message: 'Too many sign-ups from this network. Try again later.' });
+const guestLimiter  = rateLimit({ windowMs: 60 * 60 * 1000, max: 30, message: 'Too many new sessions from this network. Try again later.' });
+const forgotLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 5,  message: 'Too many reset requests. Try again in an hour.' });
+const resetLimiter  = rateLimit({ windowMs: 15 * 60 * 1000, max: 10, message: 'Too many attempts. Try again in a few minutes.' });
+// Per-email lock on top of per-IP so one account can't be hammered from many IPs.
+const loginEmailLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 10, keyFn: r => String((r.body && r.body.email) || '').trim().toLowerCase(), message: 'Too many login attempts for this account. Try again in a few minutes.' });
+
+const sha256 = (v) => crypto.createHash('sha256').update(v).digest('hex');
 
 function publicUser(user) {
   return { id: user.id, email: user.email, isGuest: isGuestEmail(user.email), isOwner: isOwnerEmail(user.email) };
@@ -17,7 +39,7 @@ function publicUser(user) {
 // the visitor a free-tier account with no email/password required — this is
 // what lets "5 free searches, no signup" actually work end to end. If a
 // session already exists (guest or real), it's a no-op that just echoes it back.
-router.post('/guest', (req, res) => {
+router.post('/guest', guestLimiter, (req, res) => {
   const existingId = req.session && req.session.userId;
   if (existingId) {
     const user = q.getUserById.get(existingId);
@@ -32,11 +54,12 @@ router.post('/guest', (req, res) => {
   }
 });
 
-router.post('/signup', async (req, res) => {
+router.post('/signup', signupLimiter, async (req, res) => {
   const email = String(req.body.email || '').trim().toLowerCase();
   const password = String(req.body.password || '');
   if (!EMAIL_RE.test(email)) return res.status(400).json({ error: 'Enter a valid email address.' });
   if (password.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters.' });
+  if (isOwnerEmail(email)) return res.status(403).json(OWNER_RESERVED);
   if (q.getUserByEmail.get(email)) return res.status(409).json({ error: 'An account with that email already exists.' });
 
   const id = uuid();
@@ -67,7 +90,7 @@ router.post('/signup', async (req, res) => {
 // subscription row, same search/lead history, just with an email+password
 // attached now. This is the "Sign up to save your leads" path; it's different
 // from /signup because /signup always creates a brand-new (empty) account.
-router.post('/claim', async (req, res) => {
+router.post('/claim', signupLimiter, async (req, res) => {
   const userId = req.session && req.session.userId;
   const currentUser = userId && q.getUserById.get(userId);
   if (!currentUser || !isGuestEmail(currentUser.email)) {
@@ -78,6 +101,7 @@ router.post('/claim', async (req, res) => {
   const password = String(req.body.password || '');
   if (!EMAIL_RE.test(email)) return res.status(400).json({ error: 'Enter a valid email address.' });
   if (password.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters.' });
+  if (isOwnerEmail(email)) return res.status(403).json(OWNER_RESERVED);
   if (q.getUserByEmail.get(email)) return res.status(409).json({ error: 'An account with that email already exists.' });
 
   // Same race as /signup (see its comment) — bcrypt.hash's await leaves a gap
@@ -93,7 +117,7 @@ router.post('/claim', async (req, res) => {
   res.json({ success: true, user: publicUser({ id: currentUser.id, email }) });
 });
 
-router.post('/login', async (req, res) => {
+router.post('/login', loginLimiter, loginEmailLimiter, async (req, res) => {
   const email = String(req.body.email || '').trim().toLowerCase();
   const password = String(req.body.password || '');
   const user = q.getUserByEmail.get(email);
@@ -110,9 +134,57 @@ router.post('/login', async (req, res) => {
 router.post('/logout', (req, res) => {
   if (!req.session) return res.json({ success: true });
   req.session.destroy(() => {
-    res.clearCookie('connect.sid');
+    res.clearCookie('lh_sid');
     res.json({ success: true });
   });
+});
+
+// ── Password reset ──────────────────────────────────────────────────────────
+// Always answers the same way whether or not the email exists, so this can't
+// be used to find out who has an account.
+router.post('/forgot', forgotLimiter, async (req, res) => {
+  const generic = { success: true, message: 'If an account exists for that email, a reset link is on its way.' };
+  const email = String((req.body && req.body.email) || '').trim().toLowerCase();
+  if (!EMAIL_RE.test(email)) return res.json(generic);
+
+  const user = q.getUserByEmail.get(email);
+  if (!user || isGuestEmail(user.email)) return res.json(generic);
+
+  const base = appBaseUrl(req);
+  if (!base) { console.error('Password reset skipped: set APP_URL (or deploy on Railway with a public domain).'); return res.json(generic); }
+
+  const token = crypto.randomBytes(32).toString('hex');
+  q.invalidateUserResets.run(user.id);
+  q.insertPasswordReset.run({ token_hash: sha256(token), user_id: user.id, expires_at: Date.now() + RESET_TTL_MS });
+
+  const link = `${base}/?reset=${token}`;
+  const r = await sendMail({
+    to: user.email,
+    subject: 'Reset your LeadHunter password',
+    text: `Someone asked to reset the password for your LeadHunter account.\n\nOpen this link within 1 hour to choose a new password:\n${link}\n\nIf this wasn't you, ignore this email — your password stays the same.`,
+    html: `<p>Someone asked to reset the password for your LeadHunter account.</p><p><a href="${escapeHtml(link)}">Choose a new password</a> (valid for 1 hour).</p><p>If this wasn't you, ignore this email — your password stays the same.</p>`,
+  });
+  if (!r.ok) console.error('Password reset email not sent:', r.error);
+  res.json(generic);
+});
+
+router.post('/reset', resetLimiter, async (req, res) => {
+  const token = String((req.body && req.body.token) || '');
+  const password = String((req.body && req.body.password) || '');
+  if (password.length < 8) return res.status(400).json({ error: 'Password must be at least 8 characters.' });
+
+  const row = token && q.getPasswordReset.get(sha256(token));
+  if (!row || row.used || row.expires_at < Date.now()) {
+    return res.status(400).json({ error: 'This reset link is invalid or has expired. Request a new one.' });
+  }
+
+  const hash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+  q.updateUserPassword.run(hash, row.user_id);
+  q.invalidateUserResets.run(row.user_id);
+  // Sign out every other device — if the reset was needed because the account
+  // was compromised, old sessions must not survive it.
+  q.deleteSessionsForUser.run(`%"userId":"${row.user_id}"%`);
+  res.json({ success: true });
 });
 
 router.get('/me', (req, res) => {

@@ -12,15 +12,16 @@ const PDFDocument = require('pdfkit');
 const cookie = require('cookie');
 const cookieSignature = require('cookie-signature');
 
-const { q } = require('./db');
+const { q, dataDir } = require('./db');
 const { getTier } = require('./db/tiers');
 const SqliteSessionStore = require('./db/session-store');
 const authRouter = require('./routes/auth');
 const billingRouter = require('./routes/billing');
 const ownerRouter = require('./routes/owner');
-const { requireAuth, optionalAuth, isOwnerEmail } = require('./middleware/auth');
+const { requireAuth, optionalAuth, isOwnerEmail, ownerEmail } = require('./middleware/auth');
 const { runSearch, stopSearch } = require('./agent');
-const nodemailer = require('nodemailer');
+const { sendMail, mailConfigured, escapeHtml, MAIL_USER } = require('./lib/mailer');
+const { rateLimit } = require('./lib/rate-limit');
 
 // Safety net: this app has Express 4 route handlers doing `async (req, res) =>
 // {...}` with no try/catch in several places, and Express 4 does not forward
@@ -47,7 +48,23 @@ const server = createServer(app);
 const wss = new WebSocketServer({ server });
 
 const PORT = process.env.PORT || 3000;
-const SESSION_SECRET = process.env.SESSION_SECRET || 'dev-only-insecure-secret-change-me';
+// Never fall back to a hardcoded, publicly-readable secret — anyone who can
+// read this repo could forge a login cookie. If SESSION_SECRET isn't set, a
+// random one is generated ONCE and persisted next to the database (so it
+// survives redeploys when the volume is mounted, and sessions stay valid).
+function loadSessionSecret() {
+  if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 16) return process.env.SESSION_SECRET;
+  const fs = require('fs');
+  const file = path.join(dataDir, '.session-secret');
+  try {
+    const existing = fs.readFileSync(file, 'utf8').trim();
+    if (existing.length >= 32) return existing;
+  } catch (_) {}
+  const generated = require('crypto').randomBytes(32).toString('hex');
+  try { fs.writeFileSync(file, generated, { mode: 0o600 }); } catch (e) { console.error('Could not persist session secret:', e.message); }
+  return generated;
+}
+const SESSION_SECRET = loadSessionSecret();
 const SESSION_COOKIE_NAME = 'lh_sid';
 
 // Railway terminates TLS at its edge proxy, so without this Express sees the
@@ -57,7 +74,8 @@ app.set('trust proxy', 1);
 
 const sessionStore = new SqliteSessionStore();
 
-app.use(express.json());
+app.use(express.json({ limit: '200kb' }));
+const contactLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 5, message: 'Too many messages. Please try again later.' });
 app.use(session({
   store: sessionStore,
   name: SESSION_COOKIE_NAME,
@@ -71,6 +89,10 @@ app.use(session({
     maxAge: 30 * 24 * 60 * 60 * 1000, // 30 days
   },
 }));
+const { renderPage } = require('./lib/legal');
+for (const key of ['terms', 'privacy', 'refunds']) {
+  app.get('/' + key, (req, res) => res.type('html').send(renderPage(key)));
+}
 app.use('/api/auth', authRouter);
 app.use('/api/billing', billingRouter);
 app.use('/api/owner', ownerRouter);
@@ -126,6 +148,8 @@ app.get('/api/config', (req, res) => {
     // PayPal's Client ID is meant to be public — it's how their JS SDK
     // identifies which account to bill into, not a credential on its own.
     paypalClientId: process.env.PAYPAL_CLIENT_ID || '',
+    businessName: process.env.BUSINESS_NAME || 'LeadHunter AI',
+    supportEmail: process.env.SUPPORT_EMAIL || 'azk40772@gmail.com',
     paypalPlans: {
       starter: process.env.PAYPAL_PLAN_ID_STARTER || '',
       pro: process.env.PAYPAL_PLAN_ID_PRO || '',
@@ -183,26 +207,13 @@ function isOwner(user) {
   return !!user && isOwnerEmail(user.email);
 }
 
-// Reset monthly AI usage if billing period has ended
-function resetAIUsageIfNeeded(sub, tier) {
-  if (tier.monthlySearches != null && sub.period_end && new Date(sub.period_end) < new Date()) {
-    q.resetAIUsage.run(sub.user_id);
-    sub.ai_searches_used = 0;
-  }
-}
-
-// Checks the caller's plan before a search starts, and resets the monthly
-// counter if the current billing period has ended. Free tier has no period —
-// its cap is lifetime, not monthly.
+// Plan lookup + cap check before a search starts. Monthly rollovers (period
+// end passed -> fresh quota, or cancelled plan -> back to Free) are handled in
+// ONE place: the q.getSubscriptionByUserId wrapper in db/index.js.
+// Free tier has no period — its cap is lifetime, not monthly.
 function checkQuota(user) {
   const sub = q.getSubscriptionByUserId.get(user.id);
   const tier = getTier(sub.tier);
-
-  if (tier.monthlySearches != null && sub.period_end && new Date(sub.period_end) < new Date()) {
-    q.resetSearchUsage.run({ user_id: user.id, period_start: new Date().toISOString(), period_end: sub.period_end });
-    sub.searches_used = 0;
-  }
-
   const monthly = tier.monthlySearches != null;
   const used = monthly ? sub.searches_used : sub.searches_used_lifetime;
   const cap = monthly ? tier.monthlySearches : tier.lifetimeSearches;
@@ -268,7 +279,6 @@ app.post('/api/searches', optionalAuth, (req, res) => {
     if (isOwnerUser) {
       aiModeAllowed = true;
     } else {
-      resetAIUsageIfNeeded(sub, quota.tier);
       const aiCap = quota.tier.aiSearchesPerMonth || 0;
       if (aiCap > 0 && sub.ai_searches_used < aiCap) {
         aiModeAllowed = true;
@@ -517,75 +527,108 @@ app.get('/api/export/:searchId/pdf', requireAuth, async (req, res) => {
 
 // ─── Contact Form & Email ────────────────────────────────────────────────────
 
-// Set up Nodemailer for contact form emails
-const transporter = nodemailer.createTransport({
-  service: 'gmail',
-  auth: {
-    user: 'azk40772@gmail.com',
-    pass: process.env.GMAIL_APP_PASSWORD || '',
-  },
-});
-
 // Serper key pool -> owner email when down to the last healthy account (or
 // none at all) — otherwise this silently degrades to OpenStreetMap and the
 // owner would only find out when a customer complains about lead quality.
-if (process.env.GMAIL_APP_PASSWORD && process.env.OWNER_EMAIL) {
+if (ownerEmail()) {
   require('./agent/serper-pool').events.on('low-keys', ({ healthyCount, total, reason }) => {
     const subject = healthyCount === 0
       ? '🚨 LeadHunter: ALL Serper keys are dead — discovery has degraded to OpenStreetMap'
       : `⚠️ LeadHunter: down to your last healthy Serper key (${healthyCount}/${total})`;
-    transporter.sendMail({
-      from: 'azk40772@gmail.com',
-      to: process.env.OWNER_EMAIL,
+    sendMail({
+      to: ownerEmail(),
       subject,
       text: `${healthyCount} of ${total} Serper accounts still have credit.\n\nMost recent failure: ${reason}\n\nAdd another SERPER_API_KEY_N in Railway when you can — check the Owner dashboard for which accounts are dead.`,
-    }, (err) => { if (err) console.error('Low-key alert email failed:', err.message); });
+    }).then(r => { if (!r.ok) console.error('Low-key alert email failed:', r.error); });
   });
 }
 
-app.post('/api/contact', (req, res) => {
-  const { email, name, message } = req.body;
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+app.post('/api/contact', contactLimiter, (req, res) => {
+  const { email, name, message } = req.body || {};
 
   if (!email || !message) {
     return res.status(400).json({ error: 'Email and message are required.' });
   }
+  const cleanEmail = String(email).trim().toLowerCase().slice(0, 200);
+  if (!EMAIL_RE.test(cleanEmail)) return res.status(400).json({ error: 'Enter a valid email address so we can reply.' });
 
   const contactId = uuid();
-  const cleanEmail = String(email).trim().toLowerCase();
   const cleanName = String(name || 'Anonymous').trim().slice(0, 100);
   const cleanMessage = String(message).trim().slice(0, 5000);
+  if (!cleanMessage) return res.status(400).json({ error: 'Email and message are required.' });
 
   try {
-    q.insertContact.run({
-      id: contactId,
-      email: cleanEmail,
-      name: cleanName,
-      message: cleanMessage,
-    });
-
-    // Try to send email, but don't fail the response if it fails — we have a DB backup
-    if (process.env.GMAIL_APP_PASSWORD) {
-      transporter.sendMail({
-        from: 'azk40772@gmail.com',
-        to: 'azk40772@gmail.com',
-        subject: `LeadHunter Help: ${cleanName}`,
-        text: `From: ${cleanEmail}\n\n${cleanMessage}`,
-        html: `<p><strong>From:</strong> ${cleanEmail}</p><p><strong>Name:</strong> ${cleanName}</p><p>${cleanMessage.replace(/\n/g, '<br>')}</p>`,
-      }, (err) => {
-        if (err) console.error('Email send failed:', err.message);
-        else q.updateContactSent.run({ id: contactId });
-      });
-    }
-
-    res.json({ success: true, message: 'We\'ll get back to you soon!' });
+    q.insertContact.run({ id: contactId, email: cleanEmail, name: cleanName, message: cleanMessage });
   } catch (e) {
-    res.status(500).json({ error: 'Could not save your message. Please try again.' });
+    return res.status(500).json({ error: 'Could not save your message. Please try again.' });
   }
+
+  // The message is always safe in the database (and shown in the Owner
+  // dashboard). The email is a best-effort heads-up; everything user-supplied
+  // is HTML-escaped so a message can't inject markup/links into your inbox.
+  if (mailConfigured()) {
+    sendMail({
+      to: process.env.SUPPORT_EMAIL || MAIL_USER,
+      replyTo: cleanEmail,
+      subject: `LeadHunter Help: ${cleanName}`.replace(/[\r\n]+/g, ' '),
+      text: `From: ${cleanName} <${cleanEmail}>\n\n${cleanMessage}`,
+      html: `<p><strong>From:</strong> ${escapeHtml(cleanName)} &lt;${escapeHtml(cleanEmail)}&gt;</p><p>${escapeHtml(cleanMessage).replace(/\n/g, '<br>')}</p>`,
+    }).then(r => {
+      if (r.ok) q.updateContactSent.run({ id: contactId });
+      else console.error('Contact email failed:', r.error);
+    });
+  }
+
+  res.json({ success: true, message: "We'll get back to you soon!" });
 });
+
+// ─── Owner bootstrap ─────────────────────────────────────────────────────────
+// Guarantees the owner can always get in. If OWNER_EMAIL and OWNER_PASSWORD
+// are set, the owner account is created (or its password re-synced) on every
+// boot. That doubles as the emergency recovery path: forgot the owner
+// password? Change OWNER_PASSWORD in Railway Variables and redeploy.
+function bootstrapOwner() {
+  const email = ownerEmail();
+  const password = process.env.OWNER_PASSWORD;
+  if (!email) { console.log('  ⚠️  OWNER_EMAIL not set — there will be no owner/admin access.\n'); return; }
+  if (!password) {
+    console.log(`  ⚠️  OWNER_PASSWORD not set — the owner account (${email}) is NOT auto-created. Set OWNER_PASSWORD in Railway Variables.\n`);
+    return;
+  }
+  if (password.length < 10) { console.log('  ⚠️  OWNER_PASSWORD must be at least 10 characters — skipped.\n'); return; }
+  const bcrypt = require('bcryptjs');
+  const fs = require('fs');
+  const crypto = require('crypto');
+  // Remember which OWNER_PASSWORD value was last applied. The password is only
+  // re-applied when you CHANGE the variable — so a password you later set via
+  // "Forgot password" isn't silently overwritten by the old env value on the
+  // next deploy, but changing OWNER_PASSWORD in Railway still always works as
+  // the emergency recovery path.
+  const fpFile = path.join(dataDir, '.owner-pw-fingerprint');
+  const fingerprint = crypto.createHash('sha256').update(email + '\n' + password).digest('hex');
+  let applied = '';
+  try { applied = fs.readFileSync(fpFile, 'utf8').trim(); } catch (_) {}
+
+  const existing = q.getUserByEmail.get(email);
+  if (!existing) {
+    const id = uuid();
+    q.insertUser.run({ id, email, password_hash: bcrypt.hashSync(password, 12) });
+    q.insertSubscription.run({ id: uuid(), user_id: id, tier: 'free', status: 'active' });
+    console.log(`  ✅ Owner account created: ${email}\n`);
+  } else if (applied !== fingerprint) {
+    q.updateUserCredentials.run({ id: existing.id, email, password_hash: bcrypt.hashSync(password, 12) });
+    q.deleteSessionsForUser.run(`%"userId":"${existing.id}"%`);
+    console.log(`  ✅ Owner password applied from OWNER_PASSWORD: ${email}\n`);
+  }
+  try { fs.writeFileSync(fpFile, fingerprint, { mode: 0o600 }); } catch (e) { console.error('Could not save owner fingerprint:', e.message); }
+}
 
 // ─── Start ────────────────────────────────────────────────────────────────────
 
 server.listen(PORT, () => {
+  try { bootstrapOwner(); } catch (e) { console.error('Owner bootstrap failed:', e.message); }
   console.log('\n  ╔══════════════════════════════════════════╗');
   console.log('  ║   ⚡ LeadHunter AI v2  —  RUNNING        ║');
   console.log(`  ║   Open: http://localhost:${PORT}            ║`);
@@ -603,8 +646,5 @@ server.listen(PORT, () => {
     console.log('  ℹ️  Serper: 1 key set — add SERPER_API_KEY_2, _3, ... for automatic fallback accounts.\n');
   } else {
     console.log('  ⚠️  No SERPER_API_KEY set — discovery falls back to OpenStreetMap (lower quality).\n');
-  }
-  if (!process.env.SESSION_SECRET && process.env.NODE_ENV === 'production') {
-    console.log('  ⚠️  No SESSION_SECRET set — using an insecure default. Set one in Railway env vars before real users log in.\n');
   }
 });

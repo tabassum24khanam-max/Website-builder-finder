@@ -2,6 +2,7 @@ const express = require('express');
 const { q, db } = require('../db');
 const { requireAuth } = require('../middleware/auth');
 const paypal = require('../agent/paypal-client');
+const { cancelAtPeriodEnd, endNow } = require('../lib/subscription-state');
 
 const router = express.Router();
 
@@ -71,13 +72,12 @@ router.post('/confirm', requireAuth, async (req, res) => {
   res.json({ success: true, tier });
 });
 
-// Self-service cancel from the pricing modal. Downgrades to Free immediately
-// so the UI feels instant instead of waiting on the webhook — the webhook's
-// own BILLING.SUBSCRIPTION.CANCELLED handler still fires and just re-applies
-// the same state, which is harmless (updateSubscriptionTier is idempotent).
+// Self-service cancel from the pricing modal. Stops renewal at PayPal but the
+// customer keeps the plan they already paid for until the end of the period
+// (access is dropped lazily by q.getSubscriptionByUserId once it passes).
 router.post('/cancel', requireAuth, async (req, res) => {
   const sub = q.getSubscriptionByUserId.get(req.user.id);
-  if (!sub || !sub.paypal_subscription_id || sub.tier === 'free') {
+  if (!sub || !sub.paypal_subscription_id || sub.tier === 'free' || sub.status === 'cancelled') {
     return res.status(400).json({ error: 'No active paid subscription to cancel.' });
   }
 
@@ -87,68 +87,77 @@ router.post('/cancel', requireAuth, async (req, res) => {
     return res.status(502).json({ error: 'Could not cancel with PayPal: ' + e.message });
   }
 
-  q.updateSubscriptionTier.run({
-    user_id: req.user.id, tier: 'free', status: 'cancelled',
-    paypal_subscription_id: sub.paypal_subscription_id, period_start: null, period_end: null,
-  });
-  res.json({ success: true });
+  cancelAtPeriodEnd(req.user.id, sub);
+  const after = q.getSubscriptionByUserId.get(req.user.id);
+  res.json({ success: true, tier: after.tier, accessUntil: after.status === 'cancelled' ? after.period_end : null });
 });
 
 // PayPal calls this directly (no session/cookie) — this is the real source
-// of truth for renewals, cancellations, and payment failures.
+// of truth for renewals, cancellations, refunds and payment failures.
 router.post('/webhook', async (req, res) => {
   let verified = false;
   try { verified = await paypal.verifyWebhookSignature(req.headers, req.body); } catch (_) {}
   if (!verified) return res.status(400).json({ error: 'Signature verification failed' });
 
   const event = req.body || {};
+  const type = String(event.event_type || '');
   const resource = event.resource || {};
-  const subscriptionId = resource.id || resource.billing_agreement_id;
+
+  // BILLING.SUBSCRIPTION.* events carry the subscription id in resource.id.
+  // PAYMENT.SALE.* events are about a *payment*: resource.id is the SALE id
+  // and the subscription id is billing_agreement_id. Using resource.id for
+  // those (as this used to) never matched a row, so renewals silently never
+  // reset quotas or advanced the billing date.
+  const subscriptionId = type.startsWith('PAYMENT.SALE.') ? resource.billing_agreement_id : resource.id;
   const row = subscriptionId
     ? db.prepare('SELECT user_id FROM subscriptions WHERE paypal_subscription_id = ?').get(subscriptionId)
     : null;
+  if (!row) return res.json({ received: true });
 
-  if (row) {
-    const tier = planTierById()[resource.plan_id];
-    switch (event.event_type) {
+  try {
+    const current = q.getSubscriptionByUserId.get(row.user_id);
+    switch (type) {
       case 'BILLING.SUBSCRIPTION.ACTIVATED':
+      case 'PAYMENT.SALE.COMPLETED': {
+        // Sale/activation payloads don't include plan or the next billing
+        // date, so ask PayPal (we've verified this webhook is genuine).
+        const sub = await paypal.getSubscription(subscriptionId);
+        const tier = planTierById()[sub.plan_id];
+        if (!tier || sub.status !== 'ACTIVE') break;
         q.updateSubscriptionTier.run({
-          user_id: row.user_id, tier: tier || 'starter', status: 'active',
+          user_id: row.user_id, tier, status: 'active',
           paypal_subscription_id: subscriptionId,
           period_start: new Date().toISOString(),
-          period_end: (resource.billing_info && resource.billing_info.next_billing_time) || null,
+          period_end: (sub.billing_info && sub.billing_info.next_billing_time) || null,
         });
-        // A fresh row already starts at 0, but if this user previously
-        // cancelled and is now re-subscribing on the SAME account row, their
-        // old ai_searches_used would otherwise carry over — someone who used
-        // up their AI quota, cancelled, and paid again could start their
-        // brand-new subscription already stuck at cap.
-        q.resetAIUsage.run(row.user_id);
-        break;
-      case 'BILLING.SUBSCRIPTION.CANCELLED':
-      case 'BILLING.SUBSCRIPTION.EXPIRED':
-      case 'BILLING.SUBSCRIPTION.SUSPENDED':
-        q.updateSubscriptionTier.run({
-          user_id: row.user_id, tier: 'free', status: 'cancelled',
-          paypal_subscription_id: subscriptionId, period_start: null, period_end: null,
-        });
-        break;
-      case 'PAYMENT.SALE.COMPLETED':
-        // Renewal payment cleared — start a fresh monthly counter. Must reset
-        // ai_searches_used here too: once period_end is advanced to a real
-        // future date (below), the lazy fallback in server.js's
-        // resetAIUsageIfNeeded() will never fire for the whole new period
-        // (it only resets when period_end has already PASSED) — without this,
-        // a customer who used their full AI quota once would never get it
-        // back on any future renewal despite paying every month.
+        // New billing period: fresh monthly search AND AI quota.
         q.resetSearchUsage.run({
           user_id: row.user_id,
           period_start: new Date().toISOString(),
-          period_end: (resource.billing_info && resource.billing_info.next_billing_time) || null,
+          period_end: (sub.billing_info && sub.billing_info.next_billing_time) || null,
         });
         q.resetAIUsage.run(row.user_id);
         break;
+      }
+      case 'BILLING.SUBSCRIPTION.CANCELLED':
+        cancelAtPeriodEnd(row.user_id, current);
+        break;
+      case 'BILLING.SUBSCRIPTION.EXPIRED':
+      case 'BILLING.SUBSCRIPTION.SUSPENDED':
+        endNow(row.user_id, current);
+        break;
+      case 'PAYMENT.SALE.REFUNDED':
+      case 'PAYMENT.SALE.REVERSED':
+        // Money went back to the customer (refund or chargeback): access ends
+        // now and the subscription must stop billing them again.
+        try { await paypal.cancelSubscription(subscriptionId, 'Payment refunded/reversed'); } catch (_) {}
+        endNow(row.user_id, current, 'refunded');
+        break;
     }
+  } catch (e) {
+    // Non-2xx makes PayPal retry the delivery later instead of losing it.
+    console.error('Webhook processing failed:', type, e.message);
+    return res.status(500).json({ error: 'processing failed' });
   }
 
   res.json({ received: true });
