@@ -8,3 +8,5 @@ node_modules/
 *.pdf
 .DS_Store
 leadhunter-ai.zip
+.session-secret
+.owner-pw-fingerprint
