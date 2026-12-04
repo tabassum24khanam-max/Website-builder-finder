@@ -648,3 +648,5 @@ server.listen(PORT, () => {
     console.log('  ⚠️  No SERPER_API_KEY set — discovery falls back to OpenStreetMap (lower quality).\n');
   }
 });
+
+module.exports = { app, server, broadcast };

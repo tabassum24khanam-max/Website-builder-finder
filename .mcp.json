@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "leadhunter": {
+      "command": "node",
+      "args": ["mcp/leadhunter-mcp.js"]
+    }
+  }
+}
