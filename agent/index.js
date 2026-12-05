@@ -18,7 +18,7 @@ const { findPhone: phoneAgentFind } = require('./phone-agent');
 const { aiEnrich } = require('./ai-enrich');
 const { findTikTok } = require('./tiktok');
 const { withTimeout, delay, getCountryCode, isTollFreeNumber, normalizeForMatch } = require('./util');
-const { q } = require('../db');
+const { q, rememberBusiness } = require('../db');
 const { v4: uuid } = require('uuid');
 
 const DELAY = parseInt(process.env.SCRAPE_DELAY_MS || '300', 10);
@@ -55,7 +55,7 @@ function waitForStop(shouldStop, intervalMs = 200) {
 }
 
 async function runSearch(searchConfig, broadcast) {
-  const { id: searchId, category, location, country, radius_km, limit_count, lat, lng, no_website_only, neighborhood, zip, city, aiMode, excludeNames } = searchConfig;
+  const { id: searchId, user_id: userId, category, location, country, radius_km, limit_count, lat, lng, no_website_only, neighborhood, zip, city, aiMode, excludeNames } = searchConfig;
   const cityLabel = city || location; // display/enrichment city
   const targetCount = limit_count || 20;
   const isResearch = Array.isArray(excludeNames) && excludeNames.length > 0;
@@ -111,6 +111,9 @@ async function runSearch(searchConfig, broadcast) {
       const lead = await withTimeout(processBusiness(biz, { location: cityLabel, country, category, no_website_only, aiMode }, log, shouldStop), aiMode ? 180000 : BUSINESS_BUDGET_MS, null);
 
       if (!lead) { log(`⏭️  Skipped ${biz.name} (timed out or no data)`, 'warn'); continue; }
+      // Remember it either way (saved lead OR deliberately skipped) so a later
+      // "find more" scan of this area never spends time on it again.
+      rememberBusiness(userId, category, cityLabel, biz, !!lead.skip && /already has a website/.test(lead.reason || ''));
       if (lead.skip) { log(`⏭️  Skipping ${biz.name} — ${lead.reason}`, 'info'); continue; }
 
       const leadId = uuid();
@@ -149,6 +152,12 @@ async function discover({ category, city, neighborhood, zip, country, lat, lng, 
   // entirely-already-seen, fall through to the next path (a wider net may
   // still turn up something genuinely new nearby) instead of stopping.
   const excludeSet = new Set((excludeNames || []).map(normalizeForMatch).filter(Boolean));
+  // The finders return the NEAREST/top-ranked N. If we only ask for N and N of
+  // them are already known, a repeat scan would show nothing new even though
+  // plenty more exist further down the list. So ask for N + (known count),
+  // capped, and let dropExcluded() remove the known ones.
+  const want = limit_count || 20;
+  const fetchLimit = Math.min(want + excludeSet.size, 100);
   const dropExcluded = (list) => {
     if (!excludeSet.size) return list;
     const kept = list.filter(b => !excludeSet.has(normalizeForMatch(b.name)));
@@ -162,7 +171,7 @@ async function discover({ category, city, neighborhood, zip, country, lat, lng, 
   //    which Serper does not expose. This is what makes the numbers correct.
   if (process.env.GOOGLE_PLACES_API_KEY) {
     try {
-      const b = dropExcluded(await findBusinessesPlaces({ category, city, neighborhood, zip, country, lat: lat || null, lng: lng || null, radius_km: radius_km || 5, limit: limit_count || 20, log }));
+      const b = dropExcluded(await findBusinessesPlaces({ category, city, neighborhood, zip, country, lat: lat || null, lng: lng || null, radius_km: radius_km || 5, limit: fetchLimit, log }));
       if (b.length) return tag(b);
     } catch (e) { log(`⚠️  Google Places failed (${e.message}) — falling back.`, 'warn'); }
   }
@@ -172,7 +181,7 @@ async function discover({ category, city, neighborhood, zip, country, lat, lng, 
   // 2. Serper /places — neighborhood in `q`, ll pin + locality filter (free path,
   //    but Google Maps phone/website are not available here).
   try {
-    const b = dropExcluded(await findBusinessesSerper({ category, city, neighborhood, zip, country, lat, lng, radiusKm: radius_km || 10, limit: limit_count || 20, log }));
+    const b = dropExcluded(await findBusinessesSerper({ category, city, neighborhood, zip, country, lat, lng, radiusKm: radius_km || 10, limit: fetchLimit, log }));
     if (b.length) return tag(b);
   } catch (e) { log(`⚠️  Serper Places failed: ${e.message}`, 'warn'); }
 
@@ -184,12 +193,12 @@ async function discover({ category, city, neighborhood, zip, country, lat, lng, 
   log('⚠️  Falling back to OpenStreetMap...', 'warn');
   try {
     const loc = [neighborhood, city].filter(Boolean).join(', ') || zip || city;
-    const raw = await findBusinessesOSM({ category, location: loc, country, lat: lat || null, lng: lng || null, radius_km: radius_km || 5, limit: (limit_count || 30) * 2, noWebsiteOnly: false, log });
+    const raw = await findBusinessesOSM({ category, location: loc, country, lat: lat || null, lng: lng || null, radius_km: radius_km || 5, limit: (want || 30) * 2 + excludeSet.size, noWebsiteOnly: false, log });
     const filtered = raw.filter(x => {
       if (isChain(x.name)) { log(`⏭️  Chain skipped: ${x.name}`); return false; }
       if (isAreaEcho(x.name, `${neighborhood || ''} ${zip || ''} ${city || ''} ${country || ''}`)) { log(`⏭️  Map label skipped: ${x.name}`); return false; }
       return true;
-    }).slice(0, limit_count || 30);
+    }).slice(0, want * 2 + excludeSet.size); // extras are free: the loop stops at the target, and skips (website/no contact) need replacements
     const b = dropExcluded(filtered);
     if (b.length) return tag(b);
   } catch (e) { log(`⚠️  OpenStreetMap also failed: ${e.message}`, 'warn'); }

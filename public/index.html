@@ -1755,6 +1755,13 @@
           </div>
         </div>
 
+        <div class="form-group" style="margin-bottom:16px;">
+          <label id="skip-seen-label" style="display:flex;align-items:flex-start;gap:8px;padding:10px 12px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);cursor:pointer;font-size:13px;" title="Remembers every business your past searches already looked at in this area, so this scan shows you different ones.">
+            <input type="checkbox" id="skip-seen" checked style="accent-color:var(--amber);width:16px;height:16px;cursor:pointer;margin-top:2px;">
+            <span>🔁 <strong>Find new ones only</strong> — skip businesses I've already found in this area<br><span id="skip-seen-hint" style="color:var(--text-dim);font-size:12px;">Scan the same place again and get different businesses each time.</span></span>
+          </label>
+        </div>
+
         <button class="btn btn-amber start-btn" id="start-btn" onclick="startSearch()">
           ▶ Start AI Search
         </button>
@@ -2333,6 +2340,7 @@ async function startSearch(opts = {}) {
     no_website_only: noWebsiteOnly,
     ai_mode: aiMode,
     exclude_names: isResearch ? Array.from(state.researchExcludeNames) : [],
+    skip_seen: !!(document.getElementById('skip-seen') && document.getElementById('skip-seen').checked),
   };
 
   document.getElementById('start-btn').disabled = true;
@@ -2360,6 +2368,13 @@ async function startSearch(opts = {}) {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json();
     const search = normalizeSearch(data.search || data); // server replies { success, search } — unwrap it
+    if (data.skipSeen && data.skipSeen.requested) {
+      if (data.skipSeen.applied && data.skipSeen.remembered) {
+        appendLog('info', `🔁 Skipping ${data.skipSeen.remembered} business${data.skipSeen.remembered === 1 ? '' : 'es'} you've already found here.`);
+      } else if (!data.skipSeen.applied && data.skipSeen.remembered) {
+        showToast('info', '🔁', 'Remembering past searches (always-new results) is a Starter & Pro feature.');
+      }
+    }
     state.activeSearchId = search.id || search._id;
     state.allSearches.unshift(search);
     appendLog('success', `Search started (ID: ${state.activeSearchId})`);
@@ -2872,6 +2887,7 @@ function updateUsageBar() {
   const text = document.getElementById('usage-text');
   if (!bar || !text) return;
 
+  if (state.currentUser.isOwner) { text.textContent = '∞ unlimited'; bar.style.width = '0%'; return; }
   const sub = state.currentUser.subscription || { searches_used: 0, searches_used_lifetime: 0 };
   const tier = state.currentUser.tier || 'free';
   const LIMITS = { free: 5, starter: 60, pro: 150 };
@@ -3205,10 +3221,33 @@ function renderHistory() {
       <div style="margin-top:12px;display:flex;gap:8px;">
         <a class="btn btn-ghost btn-xs" href="/api/export/${id}/excel" target="_blank" onclick="event.stopPropagation()">📥 Excel</a>
         <a class="btn btn-ghost btn-xs" href="/api/export/${id}/pdf" target="_blank" onclick="event.stopPropagation()">📄 PDF</a>
+        <button class="btn btn-amber btn-xs" type="button" onclick="event.stopPropagation();findMoreFromHistory('${id}')" title="Scan this same place again and get different businesses">🔁 Find more</button>
       </div>
     `;
     grid.appendChild(card);
   });
+}
+
+// "Find more" from History: reload that search's category / place / radius into
+// the form and run it again, skipping everything already found there.
+function findMoreFromHistory(id) {
+  const search = state.allSearches.find(s => (s.id || s._id) === id);
+  if (!search) return;
+  navigateTo('new-search');
+  document.querySelectorAll('.chip').forEach(c => c.classList.remove('selected'));
+  state.selectedCategory = null;
+  const matchChip = [...document.querySelectorAll('.chip')].find(c => (c.dataset.cat || '').toLowerCase() === String(search.category || '').toLowerCase());
+  if (matchChip) { matchChip.classList.add('selected'); state.selectedCategory = matchChip.dataset.cat; document.getElementById('custom-category').value = ''; }
+  else document.getElementById('custom-category').value = search.category || '';
+  document.getElementById('location-input').value = search.location || '';
+  document.getElementById('country-input').value = search.country || '';
+  document.getElementById('zip-input').value = '';
+  document.getElementById('street-input').value = '';
+  const rsel = document.getElementById('radius-select');
+  if ([...rsel.options].some(o => o.value === String(search.radius_km))) { rsel.value = String(search.radius_km); renderChipsFromSelect('radius-select', 'radius-chips'); }
+  pickerState.lat = null; pickerState.lng = null;
+  document.getElementById('skip-seen').checked = true;
+  startSearch({ isResearch: false });
 }
 
 async function deleteSearch(id) {
@@ -4511,7 +4550,7 @@ function enterApp(user, subscription) {
 
   const tier = (subscription && subscription.tier) || 'free';
   state.currentUser = { ...user, tier, subscription };
-  applyTierGating(tier, subscription); // grey out (not hide) options above this tier
+  applyTierGating(user.isOwner ? 'pro' : tier, subscription, !!user.isOwner); // owner: everything unlocked (the server already bypasses all limits for the owner)
   updateUsageBar();
   applyOwnerUI(!!user.isOwner);
 }
@@ -4578,7 +4617,7 @@ function renderUserInfo(user, subscription) {
   const userInfo = document.getElementById('user-info');
   userInfo.style.display = 'block';
   const tier = (subscription && subscription.tier) || 'free';
-  const tierLabel = tier.charAt(0).toUpperCase() + tier.slice(1) + ' plan' + (user.isOwner ? ' · Owner' : '');
+  const tierLabel = user.isOwner ? 'Owner · unlimited' : tier.charAt(0).toUpperCase() + tier.slice(1) + ' plan';
 
   if (user.isGuest) {
     document.getElementById('user-email').textContent = 'Guest session';
@@ -4719,7 +4758,7 @@ function updateAiModeName() {
   nameEl.textContent = (checkbox.disabled || checkbox.checked) ? 'AI Deep Research' : 'AI Search';
 }
 
-function applyTierGating(tier, subscription) {
+function applyTierGating(tier, subscription, unlimited) {
   gateSelectOptions(document.getElementById('radius-select'), tier);
   gateSelectOptions(document.getElementById('count-select'), tier);
   renderChipsFromSelect('radius-select', 'radius-chips');
@@ -4743,7 +4782,7 @@ function applyTierGating(tier, subscription) {
       aiCheckbox.disabled = false;
       aiLabel.style.opacity = '1';
       aiLabel.style.cursor = 'pointer';
-      aiUsageLabel.textContent = `(${Math.max(0, cap - used)}/${cap} left this month)`;
+      aiUsageLabel.textContent = unlimited ? '(unlimited — owner)' : `(${Math.max(0, cap - used)}/${cap} left this month)`;
     }
     updateAiModeName();
   }

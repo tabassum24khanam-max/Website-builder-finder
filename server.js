@@ -12,7 +12,7 @@ const PDFDocument = require('pdfkit');
 const cookie = require('cookie');
 const cookieSignature = require('cookie-signature');
 
-const { q, dataDir } = require('./db');
+const { q, dataDir, previouslySeenNames } = require('./db');
 const { getTier } = require('./db/tiers');
 const SqliteSessionStore = require('./db/session-store');
 const authRouter = require('./routes/auth');
@@ -244,7 +244,7 @@ app.post('/api/searches', optionalAuth, (req, res) => {
     radius_km, radius, limit_count, count,
     lat, lng, zip, street,
     no_website_only = true, ai_mode = false,
-    exclude_names,
+    exclude_names, skip_seen = false,
   } = req.body;
   const effectiveRadius = parseInt(radius_km || radius) || 5;
   const effectiveCount = parseInt(limit_count || count) || 6;
@@ -332,11 +332,27 @@ app.post('/api/searches', optionalAuth, (req, res) => {
   search.no_website_only = !!no_website_only;
   search.aiMode = aiModeAllowed;
   search.excludeNames = Array.isArray(exclude_names) ? exclude_names.filter(n => typeof n === 'string' && n.trim()).slice(0, 500) : [];
+
+  // "Find more": also skip every business this user's past searches (any day,
+  // any session) already looked at for this category + area, so a repeat scan
+  // surfaces genuinely different businesses. Free for the owner; a Starter/Pro
+  // feature for customers. The search still costs one search from their plan.
+  const skipSeen = { requested: !!skip_seen, applied: false, remembered: 0 };
+  if (skip_seen) {
+    const remembered = previouslySeenNames(req.user.id, category, city || cleanLocation, { noWebsiteOnly: !!no_website_only });
+    skipSeen.remembered = remembered.length;
+    if (isOwnerUser || quota.tier.findMore) {
+      const merged = new Map();
+      for (const n of [...search.excludeNames, ...remembered]) merged.set(String(n).toLowerCase(), n);
+      search.excludeNames = [...merged.values()].slice(0, 1000);
+      skipSeen.applied = true;
+    }
+  }
   search.neighborhood = neighborhood;
   search.city = city || null;
   search.zip = zipCode || null;
 
-  res.json({ success: true, search });
+  res.json({ success: true, search, skipSeen });
 
   // Start agent in background. Bind broadcast to this request's user so
   // agent/index.js — which just calls broadcast(event) — never has to know

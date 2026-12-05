@@ -23,7 +23,7 @@ process.chdir(path.join(__dirname, '..'));
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
 
 const { v4: uuid } = require('uuid');
-const { q, db } = require('../db');
+const { q, db, previouslySeenNames } = require('../db');
 const { ownerEmail } = require('../middleware/auth');
 const { runSearch, stopSearch } = require('../agent');
 
@@ -105,7 +105,8 @@ const TOOLS = [
         radius_km: { type: 'number', description: 'Search radius in km (1, 2, 5, 10, 20 or 50). Default 5.' },
         count: { type: 'number', description: 'How many leads to save (3–50). Default 10.' },
         no_website_only: { type: 'boolean', description: 'Only keep businesses with no real website (default true).' },
-        exclude_names: { type: 'array', items: { type: 'string' }, description: 'Business names to skip (e.g. ones already found).' },
+        exclude_names: { type: 'array', items: { type: 'string' }, description: 'Extra business names to skip.' },
+        skip_seen: { type: 'boolean', description: 'Skip businesses already found in earlier searches of this category and place, so repeat scans show NEW ones (default true).' },
       },
       required: ['category', 'location'],
     },
@@ -182,9 +183,12 @@ const handlers = {
     const id = uuid();
     q.insertSearch.run({ id, category, location: city, country: '', radius_km: radius, limit_count: count, user_id: o.user.id });
     const search = q.getSearch.get(id);
+    const excl = new Map();
+    for (const n of (Array.isArray(a.exclude_names) ? a.exclude_names : [])) excl.set(String(n).toLowerCase(), n);
+    if (a.skip_seen !== false) for (const n of previouslySeenNames(o.user.id, category, city, { noWebsiteOnly: a.no_website_only !== false })) excl.set(String(n).toLowerCase(), n);
     Object.assign(search, {
       lat, lng, no_website_only: a.no_website_only !== false, aiMode: false,
-      excludeNames: Array.isArray(a.exclude_names) ? a.exclude_names.slice(0, 500) : [],
+      excludeNames: [...excl.values()].slice(0, 1000),
       neighborhood: null, city, zip: /^\d{4,6}$/.test(location) ? location : null,
     });
     const bc = collector(id, o.user.id);

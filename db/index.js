@@ -36,6 +36,22 @@ db.exec(`
     updated_at             DATETIME DEFAULT CURRENT_TIMESTAMP
   );
 
+  -- Every business a user's searches have looked at (saved as a lead OR skipped:
+  -- chains, ones with a real website...). "Find more" excludes these so a new
+  -- scan of the same area surfaces businesses the previous scans never showed.
+  CREATE TABLE IF NOT EXISTS seen_businesses (
+    user_id       TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    category_key  TEXT NOT NULL,
+    city_key      TEXT NOT NULL,
+    name_key      TEXT NOT NULL,
+    name          TEXT NOT NULL,
+    lat           REAL,
+    lng           REAL,
+    had_website   INTEGER NOT NULL DEFAULT 0,  -- skipped only because it already has a website
+    seen_at       DATETIME DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (user_id, category_key, city_key, name_key)
+  );
+
   CREATE TABLE IF NOT EXISTS sessions (
     sid     TEXT PRIMARY KEY,
     data    TEXT NOT NULL,
@@ -282,6 +298,21 @@ const q = {
   getContactById: db.prepare('SELECT * FROM contacts WHERE id = ?'),
   markContactReplied: db.prepare('UPDATE contacts SET replied_at = CURRENT_TIMESTAMP, reply_text = @reply_text WHERE id = @id'),
 
+  insertSeen: db.prepare(`
+    INSERT INTO seen_businesses (user_id, category_key, city_key, name_key, name, lat, lng, had_website)
+    VALUES (@user_id, @category_key, @city_key, @name_key, @name, @lat, @lng, @had_website)
+    ON CONFLICT(user_id, category_key, city_key, name_key) DO UPDATE SET had_website = excluded.had_website, seen_at = CURRENT_TIMESTAMP
+  `),
+  // Businesses skipped only for having a website stay eligible when the next
+  // search turns the "only without a website" filter off.
+  listSeenNames: db.prepare('SELECT name FROM seen_businesses WHERE user_id = ? AND category_key = ? AND city_key = ? AND (had_website = 0 OR ? = 1)'),
+  // Leads saved before seen_businesses existed (or by the MCP connector) count too.
+  listLeadNamesForArea: db.prepare(`
+    SELECT leads.name AS name FROM leads JOIN searches s ON s.id = leads.search_id
+    WHERE s.user_id = ? AND lower(trim(s.category)) = ? AND lower(trim(COALESCE(NULLIF(leads.city, ''), s.location))) = ?
+  `),
+  countSeenForArea: db.prepare('SELECT COUNT(*) AS n FROM seen_businesses WHERE user_id = ? AND category_key = ? AND city_key = ?'),
+
   incrementAIUsage: db.prepare(`
     UPDATE subscriptions
     SET ai_searches_used = ai_searches_used + 1, updated_at = CURRENT_TIMESTAMP
@@ -347,8 +378,34 @@ q.getSubscriptionByUserId = {
 
 // Removes a user and everything of theirs. Searches have no FK to users, so
 // they (and their leads, via cascade) are deleted explicitly.
+// Normalizers shared by the writer (agent) and the reader (server) so both
+// sides always build the same area/category keys.
+const areaKey = (v) => String(v || '').trim().toLowerCase().replace(/\s+/g, ' ');
+const nameKey = (v) => String(v || '').trim().toLowerCase().replace(/[^a-z0-9\u00c0-\uffff]+/g, ' ').trim();
+
+function rememberBusiness(userId, category, cityLabel, biz, hadWebsite = false) {
+  if (!userId || !biz || !biz.name) return;
+  try {
+    q.insertSeen.run({
+      user_id: userId, category_key: areaKey(category), city_key: areaKey(cityLabel),
+      name_key: nameKey(biz.name), name: String(biz.name).slice(0, 200),
+      lat: biz.lat || null, lng: biz.lng || null, had_website: hadWebsite ? 1 : 0,
+    });
+  } catch (_) { /* memory is best-effort; never break a search over it */ }
+}
+
+// Every business name already seen for this user + category + area.
+function previouslySeenNames(userId, category, cityLabel, { noWebsiteOnly = true } = {}) {
+  const c = areaKey(category), a = areaKey(cityLabel);
+  const names = new Map();
+  for (const r of q.listSeenNames.all(userId, c, a, noWebsiteOnly ? 1 : 0)) names.set(nameKey(r.name), r.name);
+  for (const r of q.listLeadNamesForArea.all(userId, c, a)) names.set(nameKey(r.name), r.name);
+  return [...names.values()];
+}
+
 const deleteUserCompletely = db.transaction((userId) => {
   db.prepare('DELETE FROM searches WHERE user_id = ?').run(userId);
+  db.prepare('DELETE FROM seen_businesses WHERE user_id = ?').run(userId);
   db.prepare('DELETE FROM sessions WHERE data LIKE ?').run(`%"userId":"${userId}"%`);
   db.prepare('DELETE FROM users WHERE id = ?').run(userId);
 });
@@ -357,4 +414,4 @@ function logAdminAction(action, user, detail) {
   q.insertAdminAction.run({ action, target_user_id: user ? user.id : null, target_email: user ? user.email : null, detail: detail ? String(detail).slice(0, 500) : null });
 }
 
-module.exports = { db, q, dataDir, deleteUserCompletely, logAdminAction };
+module.exports = { db, q, dataDir, deleteUserCompletely, logAdminAction, rememberBusiness, previouslySeenNames };

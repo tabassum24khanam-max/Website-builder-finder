@@ -215,7 +215,7 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
   // ── Fetch: each query × up to 4 pages, dedup, collect with distance ─────────
   const seen = new Map();
   const candidates = [];
-  const hardCap = Math.min(limit * 3, 60); // over-fetch; enrichment will drop some
+  const hardCap = Math.min(limit * 3, limit > 20 ? 100 : 60); // over-fetch; enrichment will drop some
 
   // Shared collector: dedup, chain/map-label filters, candidate shape. The
   // locality filter is applied ONCE at the end against a centre we trust — so

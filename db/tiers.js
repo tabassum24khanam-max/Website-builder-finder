@@ -20,6 +20,7 @@ const TIERS = {
     countOptions: [3, 6],
     researchRoundsPerSearch: 3,
     aiSearchesPerMonth: 0,  // no AI for free
+    findMore: false,        // "skip businesses I've already found" across past searches
   },
   starter: {
     label: 'Starter',
@@ -32,6 +33,7 @@ const TIERS = {
     countOptions: [3, 6, 10, 20],
     researchRoundsPerSearch: 5,
     aiSearchesPerMonth: 5,
+    findMore: true,
   },
   pro: {
     label: 'Pro',
@@ -44,6 +46,7 @@ const TIERS = {
     countOptions: [3, 6, 10, 20, 30, 40, 50],
     researchRoundsPerSearch: 20,  // server-side cap to prevent runaway loops
     aiSearchesPerMonth: 20,
+    findMore: true,
   },
 };
 
