@@ -222,12 +222,25 @@ router.post('/users/:id/cancel-subscription', requireOwner, async (req, res) => 
 
 // Refunds the customer's most recent PayPal payment in full, stops renewals and
 // ends their paid access. Money moves in PayPal — only do this per the refund policy.
+const refundsInFlight = new Set();
 router.post('/users/:id/refund', requireOwner, async (req, res) => {
   const user = target(req, res); if (!user) return;
   const sub = rawSub(user.id);
   if (!sub || !sub.paypal_subscription_id) {
     return res.status(400).json({ error: 'No PayPal payment on this account (free or comped plans have nothing to refund).' });
   }
+  // A second click used to refund the PREVIOUS month's payment too.
+  if (sub.status === 'refunded') {
+    return res.status(409).json({ error: 'This customer has already been refunded. If you really need to refund an older payment, do it in PayPal.' });
+  }
+  if (refundsInFlight.has(user.id)) return res.status(409).json({ error: 'A refund for this customer is already in progress.' });
+  refundsInFlight.add(user.id);
+  try {
+    await doRefund(req, res, user, sub);
+  } finally { refundsInFlight.delete(user.id); }
+});
+
+async function doRefund(req, res, user, sub) {
 
   let tx;
   try {
@@ -249,7 +262,7 @@ router.post('/users/:id/refund', requireOwner, async (req, res) => {
   endNow(user.id, sub, 'refunded');
   logAdminAction('refund', user, `refunded ${amount}${cancelWarning ? ' (cancel at PayPal FAILED)' : ''}`);
   res.json({ success: true, refunded: amount, warning: cancelWarning });
-});
+}
 
 // For "I can't get into my account" — makes a one-hour reset link. Emails it if
 // mail is set up; the link is always returned so you can send it yourself.

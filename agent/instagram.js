@@ -144,7 +144,11 @@ async function searchInstagramOnce(q, name, country, log) {
     // non-Latin/Arabic names that can't be core-matched — when a distinctive
     // (brand, non-generic) token of the name appears in the result text. This
     // recovers اريكة/شاي وريد while rejecting هدج→@jadeel.sa and ARA→@arabica.
-    if (!verifyHandle(handle, name) && !nameTokenInText(name, snippet)) continue;
+    // The text-token fallback is ONLY for names with no Latin core. For Latin
+    // names it let a reviewer's/influencer's post that merely mentions the
+    // business (and its phone number) be attributed to the business.
+    const hasLatinCore = (String(name).match(/[a-z]/gi) || []).length >= 3;
+    if (!verifyHandle(handle, name) && (hasLatinCore || !nameTokenInText(name, snippet))) continue;
     log(`📸 Verified Instagram: @${handle}`);
     return {
       handle,

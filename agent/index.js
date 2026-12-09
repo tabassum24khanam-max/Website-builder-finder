@@ -18,7 +18,7 @@ const { findPhone: phoneAgentFind } = require('./phone-agent');
 const { aiEnrich } = require('./ai-enrich');
 const { findTikTok } = require('./tiktok');
 const { withTimeout, delay, getCountryCode, isTollFreeNumber, normalizeForMatch } = require('./util');
-const { q, rememberBusiness } = require('../db');
+const { q, rememberBusiness, nameKey } = require('../db');
 const { v4: uuid } = require('uuid');
 
 const DELAY = parseInt(process.env.SCRAPE_DELAY_MS || '300', 10);
@@ -113,7 +113,7 @@ async function runSearch(searchConfig, broadcast) {
       if (!lead) { log(`⏭️  Skipped ${biz.name} (timed out or no data)`, 'warn'); continue; }
       // Remember it either way (saved lead OR deliberately skipped) so a later
       // "find more" scan of this area never spends time on it again.
-      rememberBusiness(userId, category, cityLabel, biz, !!lead.skip && /already has a website/.test(lead.reason || ''));
+      if (!lead.transient) rememberBusiness(userId, category, cityLabel, biz, !!lead.skip && /already has a website/.test(lead.reason || ''));
       if (lead.skip) { log(`⏭️  Skipping ${biz.name} — ${lead.reason}`, 'info'); continue; }
 
       const leadId = uuid();
@@ -151,16 +151,18 @@ async function discover({ category, city, neighborhood, zip, country, lat, lng, 
   // a business we already have. If a whole path's results turn out to be
   // entirely-already-seen, fall through to the next path (a wider net may
   // still turn up something genuinely new nearby) instead of stopping.
-  const excludeSet = new Set((excludeNames || []).map(normalizeForMatch).filter(Boolean));
+  // nameKey is Unicode-aware (Arabic/Chinese/accented names survive); the old
+  // normalizeForMatch stripped every non-ASCII letter so such names never matched.
+  const excludeSet = new Set((excludeNames || []).map(nameKey).filter(Boolean));
   // The finders return the NEAREST/top-ranked N. If we only ask for N and N of
   // them are already known, a repeat scan would show nothing new even though
   // plenty more exist further down the list. So ask for N + (known count),
   // capped, and let dropExcluded() remove the known ones.
   const want = limit_count || 20;
-  const fetchLimit = Math.min(want + excludeSet.size, 100);
+  const fetchLimit = Math.min(want + excludeSet.size, 150);
   const dropExcluded = (list) => {
     if (!excludeSet.size) return list;
-    const kept = list.filter(b => !excludeSet.has(normalizeForMatch(b.name)));
+    const kept = list.filter(b => !excludeSet.has(nameKey(b.name)));
     const dropped = list.length - kept.length;
     if (dropped) log(`🔁 Research mode: skipped ${dropped} already-found business${dropped > 1 ? 'es' : ''}.`);
     return kept;
@@ -247,8 +249,24 @@ async function processBusiness(biz, { location, country, no_website_only, aiMode
     // 1 — enrich (Places-discovered businesses already have authoritative data).
     if (!biz.fromPlaces) {
       await withTimeout(enrichBusiness(biz, location, country, log), 30000, biz);
+      // Search service down / out of credit: we could not actually check this
+      // business, so say so instead of saving it as a confident "no website".
+      if (biz.enrichFailed) return { skip: true, transient: true, reason: 'could not check it right now (search service unavailable) — will be retried next scan' };
     }
     if (shouldStop()) return null;
+
+    // Already has a real website and the user only wants businesses without one:
+    // stop HERE, before spending Instagram/TikTok/phone-agent searches on it.
+    if (no_website_only && biz.website) return { skip: true, reason: `already has a website (${biz.website})` };
+
+    // 2b — backfill: a second name+city query catches a website/phone the first
+    // missed. Runs before the social lookups so a late-found website still
+    // short-circuits them.
+    if (!biz.fromPlaces && (!biz.website || !biz.phone)) {
+      await withTimeout(backfillWebsitePhone(biz, location, country, log), 25000, biz);
+    }
+    if (shouldStop()) return null;
+    if (no_website_only && biz.website) return { skip: true, reason: `already has a website (${biz.website})` };
 
     // 2 — Instagram first (the bio is where small businesses keep their phone).
     ig = await withTimeout(
@@ -262,12 +280,6 @@ async function processBusiness(biz, { location, country, no_website_only, aiMode
     // A handle already lifted straight off the Maps listing's "website" field
     // (biz.tiktokHint) is first-party — trust it without an extra search.
     tiktok = await withTimeout(findTikTok({ name: biz.name, city: location, country, hint: biz.tiktokHint }, log), 25000, tiktok);
-    if (shouldStop()) return null;
-
-    // 2b — backfill: a second name+city query catches website/phone the first missed.
-    if (!biz.fromPlaces && (!biz.website || !biz.phone)) {
-      await withTimeout(backfillWebsitePhone(biz, location, country, log), 25000, biz);
-    }
     if (shouldStop()) return null;
 
     // 3 — phone fallback only when still missing or toll-free.

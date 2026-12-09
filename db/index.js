@@ -134,6 +134,12 @@ try { db.exec('ALTER TABLE leads ADD COLUMN tiktok_url TEXT'); } catch (_) {}
 try { db.exec('ALTER TABLE searches ADD COLUMN user_id TEXT'); } catch (_) {}
 try { db.exec('ALTER TABLE subscriptions ADD COLUMN ai_searches_used INTEGER NOT NULL DEFAULT 0'); } catch (_) {}
 try { db.exec('ALTER TABLE searches ADD COLUMN research_rounds_used INTEGER NOT NULL DEFAULT 0'); } catch (_) {}
+// Where the search was centred, so History's "Find more" can re-run the EXACT
+// spot (pin / zip / street) instead of falling back to the city centre.
+try { db.exec('ALTER TABLE searches ADD COLUMN lat REAL'); } catch (_) {}
+try { db.exec('ALTER TABLE searches ADD COLUMN lng REAL'); } catch (_) {}
+try { db.exec('ALTER TABLE searches ADD COLUMN zip TEXT'); } catch (_) {}
+try { db.exec('ALTER TABLE searches ADD COLUMN street TEXT'); } catch (_) {}
 try { db.exec('ALTER TABLE searches ADD COLUMN ai_mode_used BOOLEAN DEFAULT 0'); } catch (_) {}
 try { db.exec('ALTER TABLE users ADD COLUMN is_owner BOOLEAN DEFAULT 0'); } catch (_) {}
 
@@ -197,6 +203,14 @@ const q = {
         period_start = @period_start, period_end = @period_end, updated_at = CURRENT_TIMESTAMP
     WHERE user_id = @user_id
   `),
+  // A search that failed on OUR side must not cost the customer a search.
+  refundSearchUsage: db.prepare(`
+    UPDATE subscriptions
+    SET searches_used = MAX(searches_used - 1, 0), searches_used_lifetime = MAX(searches_used_lifetime - 1, 0),
+        updated_at = CURRENT_TIMESTAMP
+    WHERE user_id = ?
+  `),
+  refundAIUsage: db.prepare('UPDATE subscriptions SET ai_searches_used = MAX(ai_searches_used - 1, 0) WHERE user_id = ?'),
   incrementSearchUsage: db.prepare(`
     UPDATE subscriptions
     SET searches_used = searches_used + 1, searches_used_lifetime = searches_used_lifetime + 1,
@@ -210,8 +224,8 @@ const q = {
   `),
 
   insertSearch: db.prepare(`
-    INSERT INTO searches (id, category, location, country, radius_km, limit_count, user_id)
-    VALUES (@id, @category, @location, @country, @radius_km, @limit_count, @user_id)
+    INSERT INTO searches (id, category, location, country, radius_km, limit_count, user_id, lat, lng, zip, street)
+    VALUES (@id, @category, @location, @country, @radius_km, @limit_count, @user_id, @lat, @lng, @zip, @street)
   `),
   updateSearchStatus: db.prepare(`
     UPDATE searches
@@ -338,7 +352,8 @@ const q = {
            s.tier, s.status, s.searches_used, s.searches_used_lifetime, s.ai_searches_used,
            s.period_end, s.paypal_subscription_id
     FROM users u LEFT JOIN subscriptions s ON s.user_id = u.id
-    ORDER BY u.created_at DESC LIMIT 500
+    WHERE u.email NOT LIKE '%@leadhunter.local'
+    ORDER BY u.created_at DESC LIMIT 2000
   `),
 };
 
@@ -368,6 +383,14 @@ q.getSubscriptionByUserId = {
       return rawGetSub.get(userId);
     }
     if (sub.status === 'active' && sub.paypal_subscription_id) {
+      // Renewal webhook is late: keep the customer's access for a short grace
+      // window (PayPal retries failed deliveries for days). Beyond it, assume the
+      // subscription lapsed or was cancelled and we never heard — stop granting
+      // free months. A later ACTIVATED / SALE.COMPLETED webhook restores access.
+      if (now - new Date(sub.period_end) > 7 * 24 * 3600 * 1000) {
+        db.prepare("UPDATE subscriptions SET tier='free', status='ended', period_start=NULL, period_end=NULL, updated_at=CURRENT_TIMESTAMP WHERE user_id=?").run(userId);
+        return rawGetSub.get(userId);
+      }
       db.prepare("UPDATE subscriptions SET period_start=?, period_end=?, searches_used=0, ai_searches_used=0, updated_at=CURRENT_TIMESTAMP WHERE user_id=?")
         .run(now.toISOString(), advanceMonths(sub.period_end, now), userId);
       return rawGetSub.get(userId);
@@ -410,8 +433,21 @@ const deleteUserCompletely = db.transaction((userId) => {
   db.prepare('DELETE FROM users WHERE id = ?').run(userId);
 });
 
+// A redeploy / crash kills in-flight searches, leaving them 'running' forever
+// (History spinner, cannot be stopped). Called once at boot: marks them failed
+// and gives each customer their search back.
+function sweepStaleSearches() {
+  const rows = db.prepare("SELECT id, user_id FROM searches WHERE status = 'running'").all();
+  const upd = db.prepare("UPDATE searches SET status = 'error', completed_at = CURRENT_TIMESTAMP WHERE id = ?");
+  for (const r of rows) {
+    upd.run(r.id);
+    if (r.user_id) q.refundSearchUsage.run(r.user_id);
+  }
+  return rows.length;
+}
+
 function logAdminAction(action, user, detail) {
   q.insertAdminAction.run({ action, target_user_id: user ? user.id : null, target_email: user ? user.email : null, detail: detail ? String(detail).slice(0, 500) : null });
 }
 
-module.exports = { db, q, dataDir, deleteUserCompletely, logAdminAction, rememberBusiness, previouslySeenNames };
+module.exports = { db, q, dataDir, deleteUserCompletely, logAdminAction, sweepStaleSearches, rememberBusiness, previouslySeenNames, nameKey };

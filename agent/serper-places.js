@@ -38,10 +38,16 @@ const CHAIN_DENYLIST = [
   'gong cha', 'heytea', 'joe coffee', 'kung fu tea', 'sharetea', 'coco fresh', 'tiger sugar', 'spot dessert', 'paris baguette',
 ];
 
+// Whole-word match (plus an optional plural/possessive "s"), so 'barns' no
+// longer rejects "Barnsley Bakery" nor 'dunkin' "Cafe Dunkinson". The old
+// substring test silently dropped real independent businesses.
+const escRe = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const CHAIN_RES = CHAIN_DENYLIST.map(c => new RegExp("(?:^|[^a-z0-9])" + escRe(c) + "(?:'?s)?(?![a-z0-9])", 'i'));
+
 function isChain(name) {
   const lower = (name || '').toLowerCase();
-  if (CHAIN_DENYLIST.some(c => lower.includes(c))) return true;
-  if (/\bbranch\b|فرع|فروع|\bno\.?\s*\d+\b|\s#\s*\d+/i.test(name)) return true;
+  if (CHAIN_RES.some(re => re.test(lower))) return true;
+  if (/\bbranch\b|فرع|فروع|\s#\s*\d+/i.test(name)) return true;
   const pipes = (name.match(/\|/g) || []).length;
   if (pipes >= 2 && /\b(best|top|leading|premium|finest|no\.?\s*1)\b/i.test(name)) return true;
   return false;
@@ -215,7 +221,7 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
   // ── Fetch: each query × up to 4 pages, dedup, collect with distance ─────────
   const seen = new Map();
   const candidates = [];
-  const hardCap = Math.min(limit * 3, limit > 20 ? 100 : 60); // over-fetch; enrichment will drop some
+  const hardCap = Math.min(limit * 3, limit > 20 ? 150 : 60); // over-fetch; enrichment will drop some
 
   // Shared collector: dedup, chain/map-label filters, candidate shape. The
   // locality filter is applied ONCE at the end against a centre we trust — so
@@ -431,6 +437,7 @@ async function enrichBusiness(business, location, country, log) {
     data = await serper('/search', { q: query, gl: getCountryCode(country), hl: 'en', num: 9 }, apiKey, 10000);
   } catch (e) {
     log(`⚠️  Enrichment search failed for ${business.name}: ${e.message}`, 'warn');
+    business.enrichFailed = true; // the pipeline must NOT treat "couldn't check" as "no website"
     return business;
   }
 

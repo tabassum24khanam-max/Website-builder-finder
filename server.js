@@ -12,13 +12,14 @@ const PDFDocument = require('pdfkit');
 const cookie = require('cookie');
 const cookieSignature = require('cookie-signature');
 
-const { q, dataDir, previouslySeenNames } = require('./db');
+const { q, dataDir, previouslySeenNames, sweepStaleSearches } = require('./db');
 const { getTier } = require('./db/tiers');
 const SqliteSessionStore = require('./db/session-store');
 const authRouter = require('./routes/auth');
 const billingRouter = require('./routes/billing');
 const ownerRouter = require('./routes/owner');
-const { requireAuth, optionalAuth, isOwnerEmail, ownerEmail } = require('./middleware/auth');
+const { requireAuth, isOwnerEmail, ownerEmail } = require('./middleware/auth');
+const { aiConfigured } = require('./agent/ai-client');
 const { runSearch, stopSearch } = require('./agent');
 const { sendMail, mailConfigured, escapeHtml, MAIL_USER } = require('./lib/mailer');
 const { rateLimit } = require('./lib/rate-limit');
@@ -45,7 +46,8 @@ process.on('uncaughtException', (err) => {
 
 const app = express();
 const server = createServer(app);
-const wss = new WebSocketServer({ server });
+// The socket only ever SENDS to the browser — never read anything big from it.
+const wss = new WebSocketServer({ server, maxPayload: 1024 });
 
 const PORT = process.env.PORT || 3000;
 // Never fall back to a hardcoded, publicly-readable secret — anyone who can
@@ -75,6 +77,9 @@ app.set('trust proxy', 1);
 const sessionStore = new SqliteSessionStore();
 
 app.use(express.json({ limit: '200kb' }));
+const ownerExempt = (r) => (r.user && !isOwnerEmail(r.user.email) ? r.user.id : null);
+const searchLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 40, keyFn: ownerExempt, message: 'You are searching very fast — please wait a little before starting another search.' });
+const locateLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 120, keyFn: (r) => (r.user && r.user.id) || r.ip, message: 'Too many location lookups. Try again later.' });
 const contactLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 5, message: 'Too many messages. Please try again later.' });
 app.use(session({
   store: sessionStore,
@@ -108,25 +113,47 @@ app.use(express.static(path.join(__dirname, 'public')));
 
 const clients = new Set();
 
-function userIdFromCookieHeader(cookieHeader, cb) {
-  if (!cookieHeader) return cb(null);
+function sessionFromCookieHeader(cookieHeader, cb) {
+  if (!cookieHeader) return cb(null, null);
   let raw;
-  try { raw = cookie.parse(cookieHeader)[SESSION_COOKIE_NAME]; } catch (_) { return cb(null); }
-  if (!raw || raw.substr(0, 2) !== 's:') return cb(null);
+  try { raw = cookie.parse(cookieHeader)[SESSION_COOKIE_NAME]; } catch (_) { return cb(null, null); }
+  if (!raw || raw.substr(0, 2) !== 's:') return cb(null, null);
   const sid = cookieSignature.unsign(raw.slice(2), SESSION_SECRET);
-  if (!sid) return cb(null);
+  if (!sid) return cb(null, null);
   sessionStore.get(sid, (err, sessionData) => {
-    if (err || !sessionData) return cb(null);
-    cb(sessionData.userId || null);
+    if (err || !sessionData) return cb(null, null);
+    cb(sessionData.userId || null, sid);
   });
 }
 
+// Is this socket's login session still alive? (store.get calls back
+// synchronously.) Logout, "sign out everywhere" after a password reset, an
+// expired session or a deleted account all end the live feed — it used to keep
+// streaming to a socket opened before the session ended.
+function socketStillAuthed(ws) {
+  if (!ws.userId || !ws.sid) return false;
+  let ok = false;
+  sessionStore.get(ws.sid, (err, d) => { ok = !err && !!d && d.userId === ws.userId; });
+  return ok;
+}
+
 wss.on('connection', (ws, request) => {
+  // Browsers always send Origin; reject cross-site pages opening our socket.
+  const origin = request.headers.origin;
+  if (origin) {
+    let host = null; try { host = new URL(origin).host; } catch (_) {}
+    if (host !== request.headers.host) { ws.close(1008, 'bad origin'); return; }
+  }
   clients.add(ws);
   ws.userId = null;
-  userIdFromCookieHeader(request.headers.cookie, (userId) => { ws.userId = userId; });
+  ws.sid = null;
+  sessionFromCookieHeader(request.headers.cookie, (userId, sid) => {
+    if (!userId) { ws.close(1008, 'not logged in'); clients.delete(ws); return; } // nothing to stream to an anonymous socket
+    ws.userId = userId; ws.sid = sid;
+  });
   ws.on('close', () => clients.delete(ws));
   ws.on('error', () => clients.delete(ws));
+  ws.on('message', () => {}); // we never act on incoming frames
   // Send current search status on connect
   ws.send(JSON.stringify({ type: 'connected' }));
 });
@@ -136,6 +163,7 @@ function broadcast(data, userId) {
   const msg = JSON.stringify(data);
   for (const ws of clients) {
     if (ws.readyState !== 1 || ws.userId !== userId) continue;
+    if (!socketStillAuthed(ws)) { try { ws.close(1008, 'session ended'); } catch (_) {} clients.delete(ws); continue; }
     try { ws.send(msg); } catch (_) {}
   }
 }
@@ -165,7 +193,7 @@ app.get('/api/health', (req, res) => {
 
 // Resolve a pasted Google Maps link / Plus Code / lat,lng / address → coordinates
 // the search starts from.
-app.get('/api/resolve-location', async (req, res) => {
+app.get('/api/resolve-location', requireAuth, locateLimiter, async (req, res) => {
   try {
     const { resolveLocation } = require('./agent/locate');
     const r = await resolveLocation({ q: req.query.q, city: req.query.city, country: req.query.country });
@@ -238,16 +266,26 @@ function validateCount(count, tier) {
   return { ok: true };
 }
 
-app.post('/api/searches', optionalAuth, (req, res) => {
-  const {
-    category, location, country = '',
-    radius_km, radius, limit_count, count,
-    lat, lng, zip, street,
-    no_website_only = true, ai_mode = false,
-    exclude_names, skip_seen = false,
-  } = req.body;
+// requireAuth (not optionalAuth): every visitor gets their guest session from
+// POST /api/auth/guest first (rate limited). optionalAuth here let a script with
+// no cookie mint a brand-new guest — with a fresh free quota — on EVERY request.
+app.post('/api/searches', requireAuth, searchLimiter, (req, res) => {
+  const raw = req.body || {};
+  // Coerce everything to bounded strings up front: an object/array in a text
+  // field used to crash the handler with a 500 (after already charging AI usage).
+  const str = (v, max) => ((typeof v === 'string' || typeof v === 'number') ? String(v).trim().slice(0, max) : '');
+  const category = str(raw.category, 100);
+  const location = str(raw.location, 200);
+  const country = str(raw.country, 100);
+  const zip = str(raw.zip, 20);
+  const street = str(raw.street, 200);
+  const { radius_km, radius, limit_count, count, lat, lng, no_website_only = true, ai_mode = false, exclude_names, skip_seen = false } = raw;
   const effectiveRadius = parseInt(radius_km || radius) || 5;
   const effectiveCount = parseInt(limit_count || count) || 6;
+
+  if (!category || !(location || zip || street)) {
+    return res.status(400).json({ error: 'category and a location (city, zip, or neighborhood) are required' });
+  }
 
   const quota = checkQuota(req.user);
   const isOwnerUser = isOwner(req.user);
@@ -272,20 +310,26 @@ app.post('/api/searches', optionalAuth, (req, res) => {
     }
   }
 
-  // Check AI mode usage cap (owner bypass)
+  // AI Deep Research: decide if it's allowed NOW, but only CHARGE for it once
+  // every other check has passed (it used to be charged before validation, so a
+  // rejected request still burned a customer's monthly AI search).
   const sub = q.getSubscriptionByUserId.get(req.user.id);
   let aiModeAllowed = false;
   if (ai_mode) {
     if (isOwnerUser) {
-      aiModeAllowed = true;
+      aiModeAllowed = aiConfigured(); // owner has no cap, but needs an AI key to do anything different
     } else {
       const aiCap = quota.tier.aiSearchesPerMonth || 0;
-      if (aiCap > 0 && sub.ai_searches_used < aiCap) {
-        aiModeAllowed = true;
-        q.incrementAIUsage.run(req.user.id);
-      } else if (aiCap === 0) {
+      if (aiCap === 0) {
         return res.status(402).json({ error: 'AI Deep Research is not available on your plan. Upgrade to access it.' });
       }
+      if (sub.ai_searches_used >= aiCap) {
+        return res.status(402).json({ error: `You've used all ${aiCap} AI Deep Research searches this month. Untick it to run a normal search, or wait for your plan to renew.` });
+      }
+      if (!aiConfigured()) {
+        return res.status(503).json({ error: 'AI Deep Research is temporarily unavailable. Untick it to run a normal search (no search was used).' });
+      }
+      aiModeAllowed = true;
     }
   }
 
@@ -310,21 +354,12 @@ app.post('/api/searches', optionalAuth, (req, res) => {
     id: searchId, category, location: cleanLocation, country,
     radius_km: effectiveRadius, limit_count: effectiveCount,
     user_id: req.user.id,
+    lat: parseFloat(lat) || null, lng: parseFloat(lng) || null,
+    zip: zipCode || null, street: neighborhood || null,
   });
   q.incrementSearchUsage.run(req.user.id);
+  if (aiModeAllowed && !isOwnerUser) q.incrementAIUsage.run(req.user.id);
   const search = q.getSearch.get(searchId);
-
-  // Track research round if this is a re-run (owner bypass)
-  if (isResearch && !isOwnerUser) {
-    q.incrementResearchRounds.run(searchId);
-    const rcheck = q.getSearch.get(searchId);
-    if (rcheck.research_rounds_used > quota.tier.researchRoundsPerSearch) {
-      q.deleteSearch.run(searchId);
-      return res.status(402).json({
-        error: `You've reached the research limit (${quota.tier.researchRoundsPerSearch} per search) on the ${quota.tier.label} plan.`,
-      });
-    }
-  }
 
   // Attach extra fields the agent needs but aren't in the DB schema
   search.lat = parseFloat(lat) || null;
@@ -359,7 +394,19 @@ app.post('/api/searches', optionalAuth, (req, res) => {
   // about users at all; every event it fires stays scoped to this caller.
   const userBroadcast = (data) => broadcast(data, req.user.id);
   userBroadcast({ type: 'search_started', search });
-  runSearch(search, userBroadcast).catch(err => {
+  // A search that fails on OUR side (crash, every data source down) must not
+  // cost the customer one of their searches. runSearch reports failures by
+  // setting status 'error' rather than throwing, so check afterwards.
+  const refundIfFailed = () => {
+    const done = q.getSearch.get(searchId);
+    if (done && done.status === 'error') {
+      q.refundSearchUsage.run(req.user.id);
+      if (aiModeAllowed && !isOwnerUser) q.refundAIUsage.run(req.user.id);
+    }
+  };
+  runSearch(search, userBroadcast).then(refundIfFailed).catch(err => {
+    q.updateSearchStatus.run({ id: searchId, status: 'error', leads_found: 0 });
+    refundIfFailed();
     userBroadcast({ type: 'search_error', searchId, error: err.message });
   });
 });
@@ -420,6 +467,15 @@ app.get('/api/stats', requireAuth, (req, res) => {
 });
 
 // ─── Exports ─────────────────────────────────────────────────────────────────
+
+// The PDF's built-in font has no Arabic/CJK glyphs (and PDFKit can't shape
+// right-to-left text), so such names printed as garbage. Keep what the font can
+// draw; if nothing is left, point to the Excel export, which handles any script.
+function pdfSafe(v) {
+  const t = String(v == null ? '' : v);
+  const kept = t.replace(/[^\u0000-\u024F\u2010-\u2027\u20AC]/g, '').replace(/\s+/g, ' ').trim();
+  return kept || (t.trim() ? '(non-Latin name — see Excel)' : '');
+}
 
 app.get('/api/export/:searchId/excel', requireAuth, async (req, res) => {
   let leads;
@@ -532,7 +588,7 @@ app.get('/api/export/:searchId/pdf', requireAuth, async (req, res) => {
       lead.instagram_handle ? `@${lead.instagram_handle}` : '—', lead.status || 'new',
     ];
     vals.forEach((val, i) => {
-      doc.text(String(val).slice(0, 30), x + 2, y + 3, { width: widths[i] - 4, lineBreak: false, ellipsis: true });
+      doc.text(pdfSafe(val).slice(0, 30), x + 2, y + 3, { width: widths[i] - 4, lineBreak: false, ellipsis: true });
       x += widths[i];
     });
     y += 17;
@@ -644,6 +700,7 @@ function bootstrapOwner() {
 // ─── Start ────────────────────────────────────────────────────────────────────
 
 server.listen(PORT, () => {
+  try { const swept = sweepStaleSearches(); if (swept) console.log(`  ℹ️  ${swept} search(es) interrupted by the last restart were marked failed and refunded.\n`); } catch (e) { console.error('Stale-search sweep failed:', e.message); }
   try { bootstrapOwner(); } catch (e) { console.error('Owner bootstrap failed:', e.message); }
   console.log('\n  ╔══════════════════════════════════════════╗');
   console.log('  ║   ⚡ LeadHunter AI v2  —  RUNNING        ║');

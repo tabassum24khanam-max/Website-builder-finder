@@ -102,21 +102,24 @@ async function serper(path, body, apiKey, timeoutMs = 12000) {
   // Try every healthy account in the pool (SERPER_API_KEY, SERPER_API_KEY_2, ...)
   // before degrading — see serper-pool.js. Falls back to just `apiKey` alone
   // when no pool is configured, so single-key setups behave exactly as before.
-  const { healthyKeys, markDead, isQuotaOrAuthError } = require('./serper-pool');
-  const pool = healthyKeys();
-  const keysToTry = pool.length ? pool : (apiKey ? [apiKey] : []);
+  const { loadKeys, healthyKeys, markDead, isQuotaOrAuthError } = require('./serper-pool');
+  // When keys are configured, only HEALTHY ones are tried — if every one is
+  // benched (out of credit), skip Serper entirely and use the free fallback
+  // instead of hammering dead keys. A benched key is retried after 30 minutes.
+  const configured = loadKeys().length > 0;
+  const keysToTry = configured ? healthyKeys() : (apiKey ? [apiKey] : []);
 
-  let lastErr = keysToTry.length ? null : new Error('no serper key');
+  let lastErr = keysToTry.length ? null : new Error(configured ? 'all Serper keys are out of credit' : 'no serper key');
   for (const key of keysToTry) {
     try {
       return await serperRaw(path, body, key, timeoutMs);
     } catch (e) {
       lastErr = e;
-      if (isQuotaOrAuthError(e.message) && keysToTry.length > 1) {
-        markDead(key, e.message);
-        continue; // this account is spent/invalid — try the next one
+      if (isQuotaOrAuthError(e.message)) {
+        if (configured) markDead(key, e.message); // single key included, so the dashboard + low-key alert are truthful
+        continue; // spent/invalid — try the next account, if any
       }
-      break; // network/timeout error, or only one key available — no point rotating
+      break; // network/timeout error — not the key's fault, no point rotating
     }
   }
 

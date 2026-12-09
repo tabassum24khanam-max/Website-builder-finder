@@ -62,9 +62,21 @@ async function geocodeText(text, country) {
 }
 
 // Follow redirects (short links) and return the final URL + a slice of the body.
+// SSRF guard: this fetches a URL a visitor typed in. Only real map hosts are
+// allowed (checked again on every redirect hop), over plain https, so it can't
+// be pointed at localhost, cloud metadata or internal services.
+const MAP_HOST_RE = /^(?:[a-z0-9-]+\.)*(?:google\.[a-z.]{2,6}|goo\.gl|g\.co|maps\.app\.goo\.gl|apple\.com|openstreetmap\.org|osm\.org|bing\.com|waze\.com)$/i;
+function isAllowedMapUrl(u) {
+  try {
+    const p = new URL(u);
+    return p.protocol === 'https:' && !p.port && !p.username && MAP_HOST_RE.test(p.hostname);
+  } catch { return false; }
+}
+
 function expandUrl(url, depth = 0) {
   return new Promise(resolve => {
     if (depth > 6) return resolve({ url, body: '' });
+    if (!isAllowedMapUrl(url)) return resolve({ url, body: '' });
     let lib; try { lib = url.startsWith('https') ? https : http; } catch { return resolve({ url, body: '' }); }
     let req;
     try {

@@ -29,7 +29,10 @@ function loadKeys() {
   return loadKeyEntries().map(e => e.key);
 }
 
-const dead = new Map(); // key -> reason
+// A benched key is retried after this long, so topping up credits (or a
+// temporary 403) heals itself without a redeploy.
+const REVIVE_AFTER_MS = 30 * 60 * 1000;
+const dead = new Map(); // key -> { reason, at }
 const events = new EventEmitter();
 let lastAlertedAt = null; // healthy count we last emitted 'low-keys' for — only re-fire on a NEW lower count
 
@@ -40,7 +43,7 @@ function isQuotaOrAuthError(message) {
 
 function markDead(key, reason) {
   if (dead.has(key)) return;
-  dead.set(key, reason);
+  dead.set(key, { reason, at: Date.now() });
 
   const healthyCount = healthyKeys().length;
   if (healthyCount <= 1 && lastAlertedAt !== healthyCount) {
@@ -49,11 +52,19 @@ function markDead(key, reason) {
   }
 }
 
+function reviveExpired() {
+  let revived = false;
+  for (const [k, v] of dead) if (Date.now() - v.at >= REVIVE_AFTER_MS) { dead.delete(k); revived = true; }
+  if (revived) lastAlertedAt = null; // allow the low-keys alert to fire again if they die again
+}
+
 function healthyKeys() {
+  reviveExpired();
   return loadKeys().filter(k => !dead.has(k));
 }
 
 function poolStatus() {
+  reviveExpired();
   const entries = loadKeyEntries();
   const active = entries.find(e => !dead.has(e.key));
   return {
@@ -64,7 +75,7 @@ function poolStatus() {
       name: e.name,
       masked: e.key.slice(0, 6) + '…',
       status: dead.has(e.key) ? 'dead' : 'healthy',
-      reason: dead.get(e.key) || null,
+      reason: dead.has(e.key) ? dead.get(e.key).reason : null,
     })),
   };
 }

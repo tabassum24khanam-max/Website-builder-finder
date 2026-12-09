@@ -1,10 +1,14 @@
 const express = require('express');
-const { q, db } = require('../db');
+const { q, db, logAdminAction } = require('../db');
 const { requireAuth } = require('../middleware/auth');
+const { rateLimit } = require('../lib/rate-limit');
 const paypal = require('../agent/paypal-client');
 const { cancelAtPeriodEnd, endNow } = require('../lib/subscription-state');
 
 const router = express.Router();
+
+// /confirm costs a PayPal API call each time — keep replays/abuse cheap.
+const confirmLimiter = rateLimit({ windowMs: 10 * 60 * 1000, max: 20, keyFn: r => r.session && r.session.userId, message: 'Too many attempts. Please wait a few minutes.' });
 
 function planTierById() {
   return {
@@ -13,63 +17,98 @@ function planTierById() {
   };
 }
 
+// Raw row (no lazy demotion) — we need to see exactly what is linked to PayPal.
+function rawSub(userId) {
+  return db.prepare('SELECT * FROM subscriptions WHERE user_id = ?').get(userId);
+}
+
+const BENIGN_CANCEL_STATUS = new Set([404, 422]); // PayPal: already cancelled / not active / unknown
+
+// Makes `subscriptionId` (already verified ACTIVE, owned by the user and on one
+// of OUR plans) the user's subscription. Shared by /confirm and the webhook so
+// both behave identically no matter which arrives first.
+//  • idempotent: re-confirming the subscription they already have changes nothing
+//    (previously a replay reset the monthly AI quota);
+//  • a different, older PayPal subscription is cancelled so the customer is never
+//    billed twice (upgrade Starter→Pro used to orphan the old one);
+//  • a NEW subscription starts a fresh monthly period: searches + AI quota reset.
+async function activateSubscription(user, subscriptionId, ppSub, tier) {
+  const prev = rawSub(user.id);
+  if (prev && prev.paypal_subscription_id === subscriptionId && prev.status === 'active' && prev.tier === tier) {
+    return { already: true };
+  }
+
+  let warning = null;
+  if (prev && prev.paypal_subscription_id && prev.paypal_subscription_id !== subscriptionId) {
+    try {
+      await paypal.cancelSubscription(prev.paypal_subscription_id, 'Replaced by a new subscription');
+    } catch (e) {
+      if (!BENIGN_CANCEL_STATUS.has(e.status)) {
+        // The customer paid for the new plan, so they get it — but the old one
+        // may still be billing them. Never hide that: write it to the audit log
+        // the owner reads, and the server log.
+        warning = `could not cancel previous PayPal subscription ${prev.paypal_subscription_id}: ${e.message}`;
+        console.error('ORPHAN RISK for user', user.id, '-', warning);
+        try { logAdminAction('orphan-subscription', user, `Cancel ${prev.paypal_subscription_id} in PayPal by hand — ${e.message}`); } catch (_) {}
+      }
+    }
+  }
+
+  const start = new Date().toISOString();
+  const end = (ppSub.billing_info && ppSub.billing_info.next_billing_time) || null;
+  q.updateSubscriptionTier.run({ user_id: user.id, tier, status: 'active', paypal_subscription_id: subscriptionId, period_start: start, period_end: end });
+  // Fresh period: monthly search count AND AI count start from zero. (Free-plan
+  // searches must not eat into the paid plan's allowance, and a returning
+  // customer must not start locked out at their old usage.)
+  q.resetSearchUsage.run({ user_id: user.id, period_start: start, period_end: end });
+  q.resetAIUsage.run(user.id);
+  return { already: false, warning };
+}
+
 // Frontend calls this right after the PayPal button's onApprove fires. We
 // re-check with PayPal directly rather than trusting the client — this only
-// gives instant UI feedback; the webhook below is the actual source of truth
-// for the subscription's status going forward (renewals, cancellations).
+// gives instant UI feedback; the webhook below is the source of truth for
+// renewals/cancellations and also self-heals if this call never arrives.
 //
-// SECURITY: subscriptionId comes from the client, so it must never be trusted
-// as proof of ownership on its own — anyone could POST any ACTIVE
-// subscriptionId (their own from a previous account, one glimpsed in
-// devtools/a screenshot/a proxy log, etc.) and, without the check below,
-// silently attach someone else's real payment to their own account, or let
-// N free accounts all claim the same paid subscription. The frontend sets
-// custom_id to the caller's own user id at subscription-CREATE time (see
-// renderPaypalButton in public/index.html) specifically so this endpoint has
-// something from PayPal itself — not the request body — to check ownership
-// against. The UNIQUE index on subscriptions.paypal_subscription_id
-// (db/index.js) is the second, structural layer of the same defense.
-router.post('/confirm', requireAuth, async (req, res) => {
+// SECURITY: subscriptionId comes from the client, so it is never trusted as
+// proof of ownership: custom_id (set to the caller's user id when the
+// subscription was created) must match, and the UNIQUE index on
+// subscriptions.paypal_subscription_id is the structural second layer.
+router.post('/confirm', requireAuth, confirmLimiter, async (req, res) => {
   const subscriptionId = String(req.body.subscriptionId || '');
   if (!subscriptionId) return res.status(400).json({ error: 'subscriptionId required' });
 
-  let sub;
+  let ppSub;
   try {
-    sub = await paypal.getSubscription(subscriptionId);
+    ppSub = await paypal.getSubscription(subscriptionId);
   } catch (e) {
     return res.status(502).json({ error: 'Could not verify the subscription with PayPal: ' + e.message });
   }
 
-  if (sub.custom_id !== req.user.id) {
+  if (ppSub.custom_id !== req.user.id) {
     return res.status(403).json({ error: 'This subscription does not belong to your account.' });
   }
-
-  const tier = planTierById()[sub.plan_id];
+  const tier = planTierById()[ppSub.plan_id];
   if (!tier) return res.status(400).json({ error: 'Unrecognized plan ID.' });
-  if (sub.status !== 'ACTIVE') return res.status(400).json({ error: `Subscription is ${sub.status}, not active yet.` });
+  // A buyer can call PayPal's create-subscription API directly and override the
+  // plan's price/terms inline. Only subscriptions on our untouched plans count.
+  if (ppSub.plan_overridden) return res.status(400).json({ error: 'This subscription uses modified terms and cannot be applied.' });
+  if (ppSub.status !== 'ACTIVE') {
+    // PayPal can report APPROVED for a few seconds. The ACTIVATED webhook will
+    // finish the job on its own, so tell the customer to wait rather than retry.
+    return res.status(409).json({ error: `PayPal is still processing your payment (status: ${ppSub.status}). Your plan will switch on automatically within a minute or two.` });
+  }
 
   try {
-    q.updateSubscriptionTier.run({
-      user_id: req.user.id, tier, status: 'active',
-      paypal_subscription_id: subscriptionId,
-      period_start: new Date().toISOString(),
-      period_end: (sub.billing_info && sub.billing_info.next_billing_time) || null,
-    });
-    // Same reasoning as the ACTIVATED webhook case: a user who previously
-    // cancelled and is re-subscribing on the same account must not start
-    // their new subscription already sitting at their old AI usage cap.
-    q.resetAIUsage.run(req.user.id);
+    const r = await activateSubscription(req.user, subscriptionId, ppSub, tier);
+    res.json({ success: true, tier, already: !!r.already });
   } catch (e) {
-    // Should be unreachable given the custom_id check above — kept as a clean
-    // error instead of a 500 in case a race or a future bug still hits the
-    // UNIQUE constraint, rather than crashing or leaking a raw SQLite error.
     if (String(e.message).includes('UNIQUE')) {
       return res.status(409).json({ error: 'This subscription is already linked to a different account.' });
     }
-    return res.status(500).json({ error: 'Could not save the subscription.' });
+    console.error('confirm failed:', e.message);
+    res.status(500).json({ error: 'Could not save the subscription.' });
   }
-
-  res.json({ success: true, tier });
 });
 
 // Self-service cancel from the pricing modal. Stops renewal at PayPal but the
@@ -84,7 +123,8 @@ router.post('/cancel', requireAuth, async (req, res) => {
   try {
     await paypal.cancelSubscription(sub.paypal_subscription_id, 'Customer requested cancellation');
   } catch (e) {
-    return res.status(502).json({ error: 'Could not cancel with PayPal: ' + e.message });
+    // Already cancelled at PayPal (e.g. a missed webhook) is the outcome we want.
+    if (!BENIGN_CANCEL_STATUS.has(e.status)) return res.status(502).json({ error: 'Could not cancel with PayPal: ' + e.message });
   }
 
   cancelAtPeriodEnd(req.user.id, sub);
@@ -92,8 +132,23 @@ router.post('/cancel', requireAuth, async (req, res) => {
   res.json({ success: true, tier: after.tier, accessUntil: after.status === 'cancelled' ? after.period_end : null });
 });
 
-// PayPal calls this directly (no session/cookie) — this is the real source
-// of truth for renewals, cancellations, refunds and payment failures.
+// Which subscription does this event belong to?
+//  • BILLING.SUBSCRIPTION.* → resource.id
+//  • PAYMENT.SALE.COMPLETED/REVERSED → resource.billing_agreement_id
+//  • PAYMENT.SALE.REFUNDED → resource is the REFUND (no agreement id), so look the
+//    original sale up at PayPal to get it.
+async function eventSubscriptionId(type, resource) {
+  if (!type.startsWith('PAYMENT.SALE.')) return resource.id;
+  if (resource.billing_agreement_id) return resource.billing_agreement_id;
+  if (type === 'PAYMENT.SALE.REFUNDED' && resource.sale_id) {
+    const sale = await paypal.getSale(resource.sale_id);
+    return sale && sale.billing_agreement_id;
+  }
+  return null;
+}
+
+// PayPal calls this directly (no session/cookie) — the real source of truth
+// for renewals, cancellations, refunds and payment failures.
 router.post('/webhook', async (req, res) => {
   let verified = false;
   try { verified = await paypal.verifyWebhookSignature(req.headers, req.body); } catch (_) {}
@@ -103,39 +158,46 @@ router.post('/webhook', async (req, res) => {
   const type = String(event.event_type || '');
   const resource = event.resource || {};
 
-  // BILLING.SUBSCRIPTION.* events carry the subscription id in resource.id.
-  // PAYMENT.SALE.* events are about a *payment*: resource.id is the SALE id
-  // and the subscription id is billing_agreement_id. Using resource.id for
-  // those (as this used to) never matched a row, so renewals silently never
-  // reset quotas or advanced the billing date.
-  const subscriptionId = type.startsWith('PAYMENT.SALE.') ? resource.billing_agreement_id : resource.id;
-  const row = subscriptionId
-    ? db.prepare('SELECT user_id FROM subscriptions WHERE paypal_subscription_id = ?').get(subscriptionId)
-    : null;
-  if (!row) return res.json({ received: true });
-
   try {
+    const subscriptionId = await eventSubscriptionId(type, resource);
+    if (!subscriptionId) return res.json({ received: true });
+
+    let row = db.prepare('SELECT user_id FROM subscriptions WHERE paypal_subscription_id = ?').get(subscriptionId);
+    const activating = type === 'BILLING.SUBSCRIPTION.ACTIVATED' || type === 'PAYMENT.SALE.COMPLETED';
+
+    // Customer paid but /confirm never reached us (tab closed, network drop,
+    // PayPal still "APPROVED" when /confirm ran). custom_id — set by us when the
+    // subscription was created — tells us who it belongs to, so link it here.
+    if (!row && activating) {
+      let ppSub;
+      try { ppSub = await paypal.getSubscription(subscriptionId); }
+      catch (e) {
+        if (e.status === 404) return res.json({ received: true }); // not one of ours — nothing to retry
+        throw e; // temporary PayPal problem: answer 500 so PayPal redelivers later
+      }
+      const user = ppSub.custom_id ? q.getUserById.get(ppSub.custom_id) : null;
+      const tier = planTierById()[ppSub.plan_id];
+      if (user && tier && !ppSub.plan_overridden && ppSub.status === 'ACTIVE') {
+        await activateSubscription(user, subscriptionId, ppSub, tier);
+      }
+      return res.json({ received: true });
+    }
+    if (!row) return res.json({ received: true });
+
     const current = q.getSubscriptionByUserId.get(row.user_id);
     switch (type) {
       case 'BILLING.SUBSCRIPTION.ACTIVATED':
       case 'PAYMENT.SALE.COMPLETED': {
         // Sale/activation payloads don't include plan or the next billing
         // date, so ask PayPal (we've verified this webhook is genuine).
-        const sub = await paypal.getSubscription(subscriptionId);
-        const tier = planTierById()[sub.plan_id];
-        if (!tier || sub.status !== 'ACTIVE') break;
-        q.updateSubscriptionTier.run({
-          user_id: row.user_id, tier, status: 'active',
-          paypal_subscription_id: subscriptionId,
-          period_start: new Date().toISOString(),
-          period_end: (sub.billing_info && sub.billing_info.next_billing_time) || null,
-        });
+        const ppSub = await paypal.getSubscription(subscriptionId);
+        const tier = planTierById()[ppSub.plan_id];
+        if (!tier || ppSub.plan_overridden || ppSub.status !== 'ACTIVE') break;
+        const start = new Date().toISOString();
+        const end = (ppSub.billing_info && ppSub.billing_info.next_billing_time) || null;
+        q.updateSubscriptionTier.run({ user_id: row.user_id, tier, status: 'active', paypal_subscription_id: subscriptionId, period_start: start, period_end: end });
         // New billing period: fresh monthly search AND AI quota.
-        q.resetSearchUsage.run({
-          user_id: row.user_id,
-          period_start: new Date().toISOString(),
-          period_end: (sub.billing_info && sub.billing_info.next_billing_time) || null,
-        });
+        q.resetSearchUsage.run({ user_id: row.user_id, period_start: start, period_end: end });
         q.resetAIUsage.run(row.user_id);
         break;
       }

@@ -181,7 +181,7 @@ const handlers = {
     }
 
     const id = uuid();
-    q.insertSearch.run({ id, category, location: city, country: '', radius_km: radius, limit_count: count, user_id: o.user.id });
+    q.insertSearch.run({ id, category, location: city, country: '', radius_km: radius, limit_count: count, user_id: o.user.id, lat, lng, zip: null, street: null });
     const search = q.getSearch.get(id);
     const excl = new Map();
     for (const n of (Array.isArray(a.exclude_names) ? a.exclude_names : [])) excl.set(String(n).toLowerCase(), n);

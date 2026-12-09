@@ -95,6 +95,12 @@ async function refundCapture(captureId, note) {
   });
 }
 
+// A sale (one subscription payment). Refund events carry only the sale id, so
+// this is how we find which subscription (billing_agreement_id) was refunded.
+async function getSale(saleId) {
+  return api('GET', `/v1/payments/sale/${encodeURIComponent(saleId)}`);
+}
+
 async function getWebhook(webhookId) {
   return api('GET', `/v1/notifications/webhooks/${encodeURIComponent(webhookId)}`);
 }
@@ -165,4 +171,4 @@ async function createWebhook(url) {
   });
 }
 
-module.exports = { getAccessToken, api, getSubscription, cancelSubscription, getPlan, listTransactions, refundCapture, getWebhook, verifyWebhookSignature, createProductAndPlans, createWebhook };
+module.exports = { getAccessToken, api, getSubscription, cancelSubscription, getPlan, getSale, listTransactions, refundCapture, getWebhook, verifyWebhookSignature, createProductAndPlans, createWebhook };

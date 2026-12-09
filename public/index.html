@@ -1470,7 +1470,7 @@
               <td style="text-align:center;padding:12px;">✓</td>
             </tr>
             <tr style="border-bottom:1px solid var(--border);">
-              <td style="padding:12px 0;color:var(--text);">Phone & email</td>
+              <td style="padding:12px 0;color:var(--text);">Phone numbers</td>
               <td style="text-align:center;padding:12px;">✓</td>
               <td style="text-align:center;padding:12px;">✓</td>
               <td style="text-align:center;padding:12px;">✓</td>
@@ -2184,9 +2184,10 @@ function connectWS() {
     clearTimeout(state.wsReconnectTimer);
   };
 
-  state.ws.onclose = () => {
+  state.ws.onclose = (ev) => {
     state.wsConnected = false;
     setStatus('disconnected', 'Disconnected');
+    if (ev && ev.code === 1008) { showToast('warn', '🔒', 'Your session ended — please log in again.'); return; } // server closed it on purpose; retrying forever would just spam
     scheduleReconnect();
   };
 
@@ -2365,7 +2366,12 @@ async function startSearch(opts = {}) {
 
   try {
     const res = await apiFetch('/api/searches', { method: 'POST', body: JSON.stringify(payload) });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({}));
+      const err = new Error(errBody.error || `Something went wrong (HTTP ${res.status}).`);
+      err.status = res.status;
+      throw err;
+    }
     const data = await res.json();
     const search = normalizeSearch(data.search || data); // server replies { success, search } — unwrap it
     if (data.skipSeen && data.skipSeen.requested) {
@@ -2381,7 +2387,8 @@ async function startSearch(opts = {}) {
     updateBadge();
   } catch (e) {
     appendLog('error', `Failed to start search: ${e.message}`);
-    showToast('error', '❌', `Failed to start search: ${e.message}`);
+    showToast('error', '❌', e.message);
+    if (e.status === 402 && !(state.currentUser && state.currentUser.isOwner)) setTimeout(() => openUpgrade(), 600); // out of searches → show the plans
     document.getElementById('start-btn').disabled = false;
     setStatus(state.wsConnected ? 'connected' : 'disconnected', state.wsConnected ? 'Connected' : 'Disconnected');
     hideLogPanel();
@@ -3241,11 +3248,11 @@ function findMoreFromHistory(id) {
   else document.getElementById('custom-category').value = search.category || '';
   document.getElementById('location-input').value = search.location || '';
   document.getElementById('country-input').value = search.country || '';
-  document.getElementById('zip-input').value = '';
-  document.getElementById('street-input').value = '';
+  document.getElementById('zip-input').value = search.zip || '';
+  document.getElementById('street-input').value = search.street || '';
   const rsel = document.getElementById('radius-select');
   if ([...rsel.options].some(o => o.value === String(search.radius_km))) { rsel.value = String(search.radius_km); renderChipsFromSelect('radius-select', 'radius-chips'); }
-  pickerState.lat = null; pickerState.lng = null;
+  pickerState.lat = search.lat || null; pickerState.lng = search.lng || null; // the exact original spot, not just the city centre
   document.getElementById('skip-seen').checked = true;
   startSearch({ isResearch: false });
 }
@@ -4653,8 +4660,8 @@ function renderLandingDemo() {
 
 const LANDING_FAQS = [
   { q: 'Do I need to sign up to try it?', a: 'No — click "Try free" and you get 5 searches instantly as a guest, no email or card required. Add an email later only if you want to save your leads permanently.' },
-  { q: 'What counts as one search?', a: 'One category + location + radius combination. You can tap "Re-search" on the same search a limited number of times (more on higher plans) to dig deeper without spending a new search.' },
-  { q: 'What is AI Deep Research?', a: 'Instead of a single lookup, an AI agent visits each business\'s website and socials like a human would, filling in emails and context AI Search alone misses. Available on Starter and Pro.' },
+  { q: 'What counts as one search?', a: 'One category + location + radius combination. Each time you tap "Re-search" or "Find more" it runs a new scan of the area (skipping businesses you already have) and uses one search from your plan.' },
+  { q: 'What is AI Deep Research?', a: 'Instead of a single lookup, an AI agent visits each business\'s website and socials like a human would, finding phone numbers and social profiles that AI Search alone misses. Available on Starter and Pro.' },
   { q: 'Can I cancel anytime?', a: 'Yes. Subscriptions are billed monthly via PayPal and can be cancelled anytime from the pricing page. You keep your plan until the end of the period you already paid for, and you are never charged again.' },
   { q: 'What if I want a refund?', a: 'Yes — email us within 7 days of your first payment for a full refund, no questions asked. Renewals can be refunded within 48 hours if you have not used that month\'s searches. Full details are on our <a href="/refunds" target="_blank">refund policy</a> page.' },
   { q: 'What happens to my guest data if I sign up later?', a: '"Save my leads" upgrades your current guest session into a real login in place — same searches, same history, same account. Nothing is lost.' },
@@ -4820,7 +4827,6 @@ const PRICING_CARDS = [
       ['✓', 'Phone & contact info', true],
       ['✓', 'Social media handles', true],
       ['✗', 'AI deep research', false],
-      ['✗', 'Email discovery', false],
     ],
   },
   {
@@ -4834,9 +4840,8 @@ const PRICING_CARDS = [
     features: [
       ['✓', '60 searches/month', true],
       ['✓', 'Business discovery & enrichment', true],
-      ['✓', 'Phone & email', true],
+      ['✓', 'Phone numbers', true],
       ['✓', 'Instagram & TikTok handles', true],
-      ['✓', 'LinkedIn company pages', true],
       ['✓', 'PDF & Excel export', true],
       ['✓', 'AI deep research — 5/month', true],
     ],
@@ -4848,9 +4853,8 @@ const PRICING_CARDS = [
     features: [
       ['✓', '150 searches/month', true],
       ['✓', 'Business discovery & enrichment', true],
-      ['✓', 'Phone & email', true],
+      ['✓', 'Phone numbers', true],
       ['✓', 'Instagram & TikTok handles', true],
-      ['✓', 'LinkedIn company pages', true],
       ['✓', 'PDF & Excel export', true],
       ['✓', 'AI deep research — 20/month', true],
     ],
@@ -4912,6 +4916,16 @@ async function openUpgrade() {
   const currentTier = (state.currentUser && state.currentUser.tier) || 'free';
   const currentSub = state.currentUser && state.currentUser.subscription;
   renderPricingCards(currentTier, currentSub);
+
+  // A guest's payment would live only on a cookie — lose the cookie and the paid
+  // plan is stranded on an account nobody can log into. Make them sign up first.
+  const cu = state.currentUser;
+  if (!cu || cu.isGuest) {
+    msgEl.innerHTML = 'Create a free account first so your plan is saved to <em>you</em>: <a href="#" id="upgrade-signup-link" style="color:var(--amber);font-weight:600;">Sign up / save my leads</a>';
+    msgEl.style.display = 'block';
+    document.getElementById('upgrade-signup-link').onclick = (ev) => { ev.preventDefault(); closeUpgrade(); if (cu) openAuthGate('claim', 'app'); else openAuthGate('signup', 'landing'); };
+    return;
+  }
 
   const cfg = await fetch('/api/config').then(r => r.json());
   if (!cfg.paypalClientId || !cfg.paypalPlans || !cfg.paypalPlans.starter) {

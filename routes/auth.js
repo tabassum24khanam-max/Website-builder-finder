@@ -26,8 +26,14 @@ const signupLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 15, message: 'T
 const guestLimiter  = rateLimit({ windowMs: 60 * 60 * 1000, max: 30, message: 'Too many new sessions from this network. Try again later.' });
 const forgotLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 5,  message: 'Too many reset requests. Try again in an hour.' });
 const resetLimiter  = rateLimit({ windowMs: 15 * 60 * 1000, max: 10, message: 'Too many attempts. Try again in a few minutes.' });
-// Per-email lock on top of per-IP so one account can't be hammered from many IPs.
-const loginEmailLimiter = rateLimit({ windowMs: 15 * 60 * 1000, max: 10, keyFn: r => String((r.body && r.body.email) || '').trim().toLowerCase(), message: 'Too many login attempts for this account. Try again in a few minutes.' });
+// Per-account lock keyed on email + IP: it still stops one network hammering one
+// account, but a stranger on another network can no longer lock the real owner
+// (or any customer) out by spamming their email with wrong passwords.
+const loginEmailLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, max: 10,
+  keyFn: r => String((r.body && r.body.email) || '').trim().toLowerCase() + '|' + r.ip,
+  message: 'Too many login attempts for this account. Try again in a few minutes.',
+});
 
 const sha256 = (v) => crypto.createHash('sha256').update(v).digest('hex');
 

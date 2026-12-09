@@ -92,6 +92,17 @@ get a real account silently in the background), Starter ($9/mo), and Pro
 > refund/chargeback handling, Terms/Privacy/Refund pages, and a real Owner
 > admin panel (grant/revoke/stop renewals/refund/reset link/delete/reply + audit log).
 
+> **Audit, Dec 2026.** A 49-agent review found and fixed 42 issues. Behaviour to
+> know about: upgrading plans cancels the old PayPal subscription; `/confirm`
+> is idempotent and the webhook self-links a payment whose `/confirm` never
+> arrived (via PayPal `custom_id`); renewals more than 7 days late with no
+> webhook stop granting access; searches that fail on our side, or are cut off
+> by a redeploy, are refunded; `/api/searches` requires a session (guests come
+> from `/api/auth/guest`); a Serper key that runs out is benched and retried
+> after 30 minutes; the owner Audit log shows any `orphan-subscription` you must
+> cancel by hand in PayPal. **Not verified against live PayPal** (no credentials
+> in dev): refund-event mapping via `getSale`, `plan_overridden` rejection.
+
 ## 3. CRITICAL: the database (read this before anything else)
 
 The app stores everything — every user, every subscription, every lead — in
