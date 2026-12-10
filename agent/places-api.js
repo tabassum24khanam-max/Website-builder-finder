@@ -70,14 +70,8 @@ async function findBusinessesPlaces({ category, location, city, neighborhood, zi
   // Google API that returns places strictly nearest-first from a point (text
   // search ranks by prominence and misses small spots near the pin). Run it
   // first whenever we have a pin/geocode; the text pass below tops up.
-  const NEARBY_TYPES = {
-    'Cafes': ['cafe', 'coffee_shop'], 'Restaurants': ['restaurant'], 'Bakeries': ['bakery'],
-    'Barbershops': ['barber_shop', 'hair_salon'], 'Salons': ['beauty_salon', 'nail_salon'],
-    'Clinics': ['doctor', 'medical_lab'], 'Dental': ['dental_clinic', 'dentist'],
-    'Gyms': ['gym', 'fitness_center'], 'Pharmacies': ['pharmacy', 'drugstore'],
-    'Hotels': ['hotel', 'motel'], 'Car Repair': ['car_repair'], 'Law Offices': ['lawyer'],
-  };
-  const nearbyTypes = NEARBY_TYPES[category];
+  const catInfo = require('./categories').categoryInfo(category);
+  const nearbyTypes = catInfo && catInfo.placesTypes && catInfo.placesTypes.length ? catInfo.placesTypes : null;
   if (centerLat && centerLng && nearbyTypes) {
     try {
       const data = await postJson(`${PLACES_BASE}/places:searchNearby`, {

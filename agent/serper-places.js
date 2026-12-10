@@ -70,7 +70,12 @@ function isAreaEcho(name, areaText) {
 // sub-city areas) and varies the wording for coverage. Never a bare zip alone.
 
 async function generateQueryVariants(category, areaText, country, log) {
-  const base = [`${category} in ${areaText}`, `${category} near ${areaText}`];
+  // Category synonyms + (in Arabic-speaking areas) Arabic phrasings, so e.g.
+  // "Contracting Companies" in Riyadh also finds places listed only as
+  // "مؤسسة ... للمقاولات". Works without any AI key.
+  const { searchPhrases } = require('./categories');
+  const phrases = searchPhrases(category, { gl: getCountryCode(country), areaText: `${areaText} ${country || ''}` });
+  const base = [`${category} in ${areaText}`, ...phrases.slice(1).map(p => `${p} ${areaText}`), `${category} near ${areaText}`];
 
   const { getAI } = require('./ai-client');
   const ai = getAI('fast', { timeoutMs: 15000, maxRetries: 1 });
@@ -216,7 +221,9 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
 
   log(`🔍 Discovering "${category}" near ${areaText}${center && filterKm !== Infinity ? ` (≤${Math.round(filterKm)}km)` : ''}...`);
 
-  const queries = await withTimeout(generateQueryVariants(category, areaText, country, log), 16000, [`${category} in ${areaText}`]);
+  // Capped: each query can cost up to 4 Serper credits (pages); the loop also
+  // stops as soon as enough candidates are collected.
+  const queries = (await withTimeout(generateQueryVariants(category, areaText, country, log), 16000, [`${category} in ${areaText}`])).slice(0, 6);
 
   // ── Fetch: each query × up to 4 pages, dedup, collect with distance ─────────
   const seen = new Map();
@@ -296,7 +303,7 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
     for (const [zoom, page] of [['17z', 1], ['16z', 1], ['16z', 2]]) {
       if (candidates.length >= hardCap) break;
       try {
-        const body = { q: category, hl: 'en', ll: `@${center.lat},${center.lng},${zoom}` };
+        const body = { q: require('./categories').mapsTerm(category), hl: 'en', ll: `@${center.lat},${center.lng},${zoom}` };
         if (page > 1) body.page = page;
         const raw = await serper('/maps', body, apiKey);
         const near = nearOnly(raw.places);
@@ -305,25 +312,47 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
     }
   }
 
-  for (const q of queries) {
-    if (candidates.length >= hardCap) break;
+  const fetchPage = async (q, page) => {
     const baseBody = { q, location: locationLabel, gl, hl: 'en' };
     // Viewport hint: tight for a precise centre, city-wide otherwise.
     if (center) baseBody.ll = `@${center.lat},${center.lng},${precision === 'precise' ? '14z' : '12z'}`;
+    let raw;
+    try {
+      raw = await serper('/places', page === 1 ? baseBody : { ...baseBody, page }, apiKey);
+    } catch (e) {
+      log(`⚠️  Serper error (q="${q}" p${page}): ${e.message}`, 'warn');
+      return 'stop';
+    }
+    const places = raw.places || [];
+    if (!places.length) return 'stop';
+    addPlaces(places);
+    return places.length < 10 ? 'stop' : 'more'; // fewer than 10 = last page
+  };
 
-    for (let page = 1; page <= 4; page++) {
-      if (candidates.length >= hardCap) break;
-      let raw;
-      try {
-        raw = await serper('/places', page === 1 ? baseBody : { ...baseBody, page }, apiKey);
-      } catch (e) {
-        log(`⚠️  Serper error (q="${q}" p${page}): ${e.message}`, 'warn');
-        break;
+  // Categories with several phrasings (synonyms + Arabic) go breadth-first:
+  // page 1 of EVERY phrasing before page 2 of any, so a business listed only in
+  // Arabic ("مؤسسة ... للمقاولات") isn't crowded out by the first English query
+  // filling the cap. Existing single-phrasing categories keep their original
+  // depth-first behaviour unchanged.
+  const { searchPhrases } = require('./categories');
+  const breadthFirst = searchPhrases(category, { gl, areaText: `${areaText} ${country || ''}` }).length > 1;
+  if (breadthFirst) {
+    const alive = new Set(queries);
+    for (let page = 1; page <= 4 && alive.size; page++) {
+      for (const q of queries) {
+        if (candidates.length >= hardCap) break;
+        if (!alive.has(q)) continue;
+        if ((await fetchPage(q, page)) === 'stop') alive.delete(q);
       }
-      const places = raw.places || [];
-      if (!places.length) break;
-      addPlaces(places);
-      if (places.length < 10) break; // last page
+      if (candidates.length >= hardCap) break;
+    }
+  } else {
+    for (const q of queries) {
+      if (candidates.length >= hardCap) break;
+      for (let page = 1; page <= 4; page++) {
+        if (candidates.length >= hardCap) break;
+        if ((await fetchPage(q, page)) === 'stop') break;
+      }
     }
   }
 
