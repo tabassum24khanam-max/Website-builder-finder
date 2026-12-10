@@ -6,38 +6,8 @@ const { haversineKm, isSocialOrDirectory, extractSocialHandle } = require('./uti
 
 const PLACES_BASE = 'https://places.googleapis.com/v1';
 
-// Known chains to reject regardless of what the AI finds
-const CHAIN_DENYLIST = [
-  'starbucks', 'mcdonald', 'kfc', 'subway', 'burger king', 'pizza hut',
-  'domino', 'costa coffee', 'tim horton', 'dunkin', 'baskin', 'shake shack',
-  'five guys', 'nando', 'hardee', 'al baik', 'albaik', 'herfy', 'kudu',
-  'gym nation', 'body masters', 'fitness time', 'anytime fitness',
-  "gold's gym", 'planet fitness', 'fitness first', 'snap fitness',
-  'curves for women', 'crossfit interval', 'interval plus crossfit',
-  'the coffee bean', 'caribou coffee', 'pinkberry', 'robeks',
-  'papa john', 'little caesar', 'popeyes', 'taco bell', 'wendys',
-  'applebee', 'ihop', 'denny', 'outback steakhouse', 'chillis',
-  'steak n shake', 'sonic drive', 'dairy queen', 'cold stone',
-  'century 21', 're/max', 'keller williams', 'coldwell banker',
-  // US / NYC national chains (distinctive names only, to avoid false matches)
-  'chipotle', 'panera', 'chick-fil-a', 'chickfila', 'sweetgreen', 'pret a manger',
-  "gregory's coffee", 'gregorys coffee', 'blue bottle', 'bluestone lane', 'joe & the juice',
-  '7-eleven', 'crumbl', 'white castle', 'le pain quotidien', 'paris baguette', 'tous les jours',
-  'wingstop', 'bareburger', 'dos toros', 'dig inn', 'juice press', 'playa bowls', 'jollibee',
-  'panda express', 'olive garden', 'red lobster', 'cheesecake factory', 'buffalo wild wings',
-  'chopt', 'auntie anne', 'jamba juice', 'pollo loco',
-  'gong cha', 'heytea', 'joe coffee', 'kung fu tea', 'sharetea', 'coco fresh', 'tiger sugar', 'spot dessert', 'paris baguette',
-];
-
-function isChain(name) {
-  const lower = (name || '').toLowerCase();
-  for (const chain of CHAIN_DENYLIST) {
-    if (lower.includes(chain)) return true;
-  }
-  // "Branch" / "فرع" in the name almost always means a franchise location
-  if (/\bbranch\b|فرع|فروع|\bno\.\s*\d+|\s#\s*\d+/i.test(name)) return true;
-  return false;
-}
+// Chain filter shared with the Serper path (whole-word, same list).
+const { isChain } = require('./chains');
 
 async function findBusinessesPlaces({ category, location, city, neighborhood, zip, country, lat, lng, radius_km = 5, limit = 20, log }) {
   const apiKey = process.env.GOOGLE_PLACES_API_KEY;
@@ -116,6 +86,24 @@ async function findBusinessesPlaces({ category, location, city, neighborhood, zi
     for (const p of (data.places || [])) rawPlaces.push(p);
     pageToken = data.nextPageToken || null;
     if (!pageToken || rawPlaces.length >= limit * 3) break;
+  }
+
+  // Arabic markets: many Gulf businesses are listed only in Arabic — one extra
+  // text page with the category's Arabic phrase (only categories that have one).
+  if (catInfo && catInfo.arabic && catInfo.arabic.length) {
+    const { isArabicMarket } = require('./categories');
+    const { getCountryCode } = require('./util');
+    if (isArabicMarket(getCountryCode(country), fullArea)) {
+      try {
+        const data = await postJson(`${PLACES_BASE}/places:searchText`, {
+          textQuery: `${catInfo.arabic[0]} ${fullArea}`, maxResultCount: 20, languageCode: 'ar',
+          locationBias: { circle: { center: { latitude: centerLat, longitude: centerLng }, radius: Math.min((radius_km || 5) * 1000, 50000) } },
+        }, { 'X-Goog-Api-Key': apiKey, 'X-Goog-FieldMask': fieldMask.replace(',nextPageToken', '') });
+        const got = data.places || [];
+        if (got.length) log(`🔤 Arabic pass ("${catInfo.arabic[0]}"): ${got.length} places`);
+        rawPlaces.push(...got);
+      } catch (e) { log(`⚠️  Arabic Places pass failed (${e.message})`, 'warn'); }
+    }
   }
 
   if (!rawPlaces.length) {

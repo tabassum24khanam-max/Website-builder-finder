@@ -17,39 +17,12 @@ const {
 const { geocodeBest } = require('./osm');
 
 // ── Chain / franchise / SEO-spam fast filter ─────────────────────────────────
-const CHAIN_DENYLIST = [
-  'starbucks', 'mcdonald', 'kfc', 'subway', 'burger king', 'pizza hut', 'domino',
-  'costa coffee', 'tim horton', 'dunkin', 'baskin', 'shake shack', 'five guys',
-  'nando', 'hardee', 'al baik', 'albaik', 'herfy', 'kudu', 'dr. cafe', 'dr cafe',
-  'barns', 'the coffee bean', 'caribou coffee', 'pinkberry', 'papa john', 'drcafe', 'half million',
-  'little caesar', 'popeyes', 'taco bell', 'wendys', "wendy's", 'applebee',
-  'ihop', 'denny', 'dairy queen', 'cold stone', 'krispy kreme', 'cinnabon',
-  'gym nation', 'body masters', 'fitness time', 'anytime fitness', "gold's gym",
-  'golds gym', 'planet fitness', 'fitness first', 'snap fitness', 'curves',
-  'century 21', 're/max', 'remax', 'keller williams', 'coldwell banker',
-  'mr biryani', 'mr. biryani', 'biryani house', 'paradise biryani',
-  // US / NYC national chains (distinctive names only, to avoid false matches)
-  'chipotle', 'panera', 'chick-fil-a', 'chickfila', 'sweetgreen', 'pret a manger',
-  "gregory's coffee", 'gregorys coffee', 'blue bottle', 'bluestone lane', 'joe & the juice',
-  '7-eleven', 'crumbl', 'white castle', 'le pain quotidien', 'paris baguette', 'tous les jours',
-  'wingstop', 'bareburger', 'dos toros', 'dig inn', 'juice press', 'playa bowls', 'jollibee',
-  'panda express', 'olive garden', 'red lobster', 'cheesecake factory', 'buffalo wild wings',
-  'chopt', 'auntie anne', 'jamba juice', 'pollo loco',
-  'gong cha', 'heytea', 'joe coffee', 'kung fu tea', 'sharetea', 'coco fresh', 'tiger sugar', 'spot dessert', 'paris baguette',
-];
-
-// Whole-word match (plus an optional plural/possessive "s"), so 'barns' no
-// longer rejects "Barnsley Bakery" nor 'dunkin' "Cafe Dunkinson". The old
-// substring test silently dropped real independent businesses.
-const escRe = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const CHAIN_RES = CHAIN_DENYLIST.map(c => new RegExp("(?:^|[^a-z0-9])" + escRe(c) + "(?:'?s)?(?![a-z0-9])", 'i'));
+const { isChain: isChainBase } = require('./chains');
 
 function isChain(name) {
-  const lower = (name || '').toLowerCase();
-  if (CHAIN_RES.some(re => re.test(lower))) return true;
-  if (/\bbranch\b|فرع|فروع|\s#\s*\d+/i.test(name)) return true;
-  const pipes = (name.match(/\|/g) || []).length;
-  if (pipes >= 2 && /\b(best|top|leading|premium|finest|no\.?\s*1)\b/i.test(name)) return true;
+  if (isChainBase(name)) return true;
+  const pipes = (String(name || '').match(/\|/g) || []).length;
+  if (pipes >= 2 && /\b(best|top|leading|premium|finest|no\.?\s*1)\b/i.test(name)) return true; // SEO-spam listing titles
   return false;
 }
 

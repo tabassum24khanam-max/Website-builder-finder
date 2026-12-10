@@ -121,11 +121,16 @@ async function overpassQuery(query) {
   throw lastErr || new Error('All Overpass endpoints failed');
 }
 
-function buildUnion(tagPairs, radius, lat, lng, noWebsiteOnly) {
+function buildUnion(tagPairs, radius, lat, lng, noWebsiteOnly, nameRegex) {
   const websiteFilter = noWebsiteOnly ? '["website"!~"."]["contact:website"!~"."]' : '';
-  return tagPairs
+  let union = tagPairs
     .map(([k, v]) => `nwr["${k}"="${v}"]${websiteFilter}(around:${radius},${lat},${lng});`)
     .join('');
+  // Name pass: in places where OSM tagging is thin/random (e.g. Saudi
+  // contractors tagged building=commercial or office=yes), the business type
+  // is in the NAME ("مؤسسة ... للمقاولات"). Only for categories that define one.
+  if (nameRegex) union += `nwr["name"~"${nameRegex.replace(/["\\]/g, '')}",i]${websiteFilter}(around:${radius},${lat},${lng});`;
+  return union;
 }
 
 async function findBusinessesOSM({ category, location, country, lat, lng, radius_km = 5, limit = 30, noWebsiteOnly = true, log }) {
@@ -172,7 +177,7 @@ async function findBusinessesOSM({ category, location, country, lat, lng, radius
     const radii = [...new Set([Math.min(1200, radius), Math.min(2500, radius), radius])].sort((a, b) => a - b);
     let best = [];
     for (const r of radii) {
-      const union = buildUnion(tagPairs, r, lat, lng, websiteFilter);
+      const union = buildUnion(tagPairs, r, lat, lng, websiteFilter, CATEGORIES[canonicalKey].osmNameRegex || null);
       const query = `[out:json][timeout:40];(${union});out tags center qt 400;`;
       log(`🔍 OSM query (${label}, ${(r / 1000).toFixed(1)}km)...`);
       try {
