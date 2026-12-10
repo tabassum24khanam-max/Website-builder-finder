@@ -13,6 +13,7 @@
 const {
   serper, withTimeout, haversineKm, normalizeForMatch, cleanUrl, isSocialOrDirectory, extractSocialHandle, tldCountryConflict,
   bestPhone, pickPhone, normalizePhone, parseFollowers, verifyHandle, getCountryCode, cleanSearchName, trackCost,
+  whatsappPhoneFromUrl, arabicNameTokens,
 } = require('./util');
 const { geocodeBest } = require('./osm');
 
@@ -47,7 +48,7 @@ async function generateQueryVariants(category, areaText, country, log) {
   // "Contracting Companies" in Riyadh also finds places listed only as
   // "مؤسسة ... للمقاولات". Works without any AI key.
   const { searchPhrases } = require('./categories');
-  const phrases = searchPhrases(category, { gl: getCountryCode(country), areaText: `${areaText} ${country || ''}` });
+  const phrases = searchPhrases(category, { country, areaText });
   const base = [`${category} in ${areaText}`, ...phrases.slice(1).map(p => `${p} ${areaText}`), `${category} near ${areaText}`];
 
   const { getAI } = require('./ai-client');
@@ -234,11 +235,14 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
           category: p.category || p.type || category,
           searchedCategory: category,
           address: p.address || null,
-          phone: normalizePhone(p.phoneNumber || p.phone),
+          // No listed phone but the 'website' is a wa.me link → that IS their number.
+          phone: normalizePhone(p.phoneNumber || p.phone) || normalizePhone(whatsappPhoneFromUrl(p.website)),
           // /maps probe results carry the number straight off the Google Maps
           // panel — the strongest source there is; enrichment must not outvote it.
           phoneFromMaps: mapsAuthoritative && !!(p.phoneNumber || p.phone),
-          website: social ? null : mapsWebsite,
+          // Any social/directory/WhatsApp/link-in-bio link means "no real site" —
+          // not only the Instagram/TikTok ones we can turn into a handle.
+          website: mapsWebsite && isSocialOrDirectory(mapsWebsite) ? null : mapsWebsite,
           rating: p.rating || null,
           reviewCount: p.ratingCount || 0,
           lat: p.latitude || null,
@@ -308,7 +312,7 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
   // filling the cap. Existing single-phrasing categories keep their original
   // depth-first behaviour unchanged.
   const { searchPhrases } = require('./categories');
-  const breadthFirst = searchPhrases(category, { gl, areaText: `${areaText} ${country || ''}` }).length > 1;
+  const breadthFirst = searchPhrases(category, { country, areaText }).length > 1;
   if (breadthFirst) {
     const alive = new Set(queries);
     for (let page = 1; page <= 4 && alive.size; page++) {
@@ -418,6 +422,24 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
   return businesses;
 }
 
+// Arabic-only names have no Latin letters to compare with a domain, so their
+// real website could never be recognised and they turned into false "no
+// website" leads. Accept a result as THEIR site when its title contains every
+// distinctive word of the name (legal/generic words like مؤسسة، للمقاولات
+// removed) and the link is a site's home page — not a directory/social page,
+// and not a deep article on someone else's site.
+function arabicTitleMatch(name, title, link) {
+  const tokens = arabicNameTokens(name);
+  if (!tokens.length || !title) return false;
+  const t = String(title).replace(/[ًٌٍَُِّْـ]/g, '');
+  if (!tokens.every(w => t.includes(w))) return false;
+  try {
+    const u = new URL(link);
+    const depth = u.pathname.split('/').filter(Boolean).length;
+    return depth <= 1 && !isSocialOrDirectory(link);
+  } catch { return false; }
+}
+
 // ── Step 2: enrich one business with a single /search ────────────────────────
 
 const IG_RESERVED = new Set(['p', 'reel', 'reels', 'tv', 'stories', 'explore', 'accounts', 'about', 'help', 'legal', 'press', 'api', 'blog', 'developers', 'privacy', 'safety', 'support', 'directory', 'challenge', 'popular', 'web', 'emails', 'session']);
@@ -448,6 +470,7 @@ async function enrichBusiness(business, location, country, log) {
   // discarding it — it's first-party (Google's own knowledge panel for the
   // business), so it doesn't need the search-snippet name-verification below.
   const kg = data.knowledgeGraph || {};
+  if (!business.phone && kg.website && whatsappPhoneFromUrl(kg.website)) business.phone = normalizePhone(whatsappPhoneFromUrl(kg.website));
   if (kg.website && isSocialOrDirectory(kg.website)) {
     if (!business.instagramHint) {
       const social = extractSocialHandle(kg.website);
@@ -506,6 +529,8 @@ async function enrichBusiness(business, location, country, log) {
         const exactMatch = nameCore.length >= 3 && hostCore === nameCore;
         if (nameCore && (looseMatch || exactMatch)) {
           business.website = cleanUrl(link);
+        } else if (nameCore.length < 3 && arabicTitleMatch(business.name, r.title, link)) {
+          business.website = cleanUrl(link);
         }
       } catch {}
     }
@@ -559,6 +584,8 @@ async function backfillWebsitePhone(business, city, country, log) {
         // Reverse containment (name ⊃ host) needs a ≥6-char host core — a short
         // host like "boots" inside "bootsbonesbbq" is a different business.
         if (nameCore.length >= 4 && (hostCore.includes(core) || (hostCore.length >= 6 && nameCore.includes(hostCore.slice(0, 6))))) {
+          business.website = cleanUrl(link);
+        } else if (nameCore.length < 3 && arabicTitleMatch(business.name, r.title, link)) {
           business.website = cleanUrl(link);
         }
       } catch {}

@@ -2,7 +2,7 @@
 // One API call returns name, phone, address, website, coords, photo — no scraping
 
 const https = require('https');
-const { haversineKm, isSocialOrDirectory, extractSocialHandle } = require('./util');
+const { haversineKm, isSocialOrDirectory, extractSocialHandle, whatsappPhoneFromUrl } = require('./util');
 
 const PLACES_BASE = 'https://places.googleapis.com/v1';
 
@@ -92,8 +92,7 @@ async function findBusinessesPlaces({ category, location, city, neighborhood, zi
   // text page with the category's Arabic phrase (only categories that have one).
   if (catInfo && catInfo.arabic && catInfo.arabic.length) {
     const { isArabicMarket } = require('./categories');
-    const { getCountryCode } = require('./util');
-    if (isArabicMarket(getCountryCode(country), fullArea)) {
+    if (isArabicMarket(country, fullArea)) {
       try {
         const data = await postJson(`${PLACES_BASE}/places:searchText`, {
           textQuery: `${catInfo.arabic[0]} ${fullArea}`, maxResultCount: 20, languageCode: 'ar',
@@ -142,8 +141,8 @@ async function findBusinessesPlaces({ category, location, city, neighborhood, zi
       searchedCategory: category,
       address: place.formattedAddress || null,
       // Authoritative — straight from Google Maps (the number/site you see in the app).
-      phone: place.nationalPhoneNumber || place.internationalPhoneNumber || null,
-      website: social ? null : placeWebsite,
+      phone: place.nationalPhoneNumber || place.internationalPhoneNumber || whatsappPhoneFromUrl(placeWebsite) || null,
+      website: placeWebsite && isSocialOrDirectory(placeWebsite) ? null : placeWebsite, // wa.me / Linktree / directories are not a real site
       rating: place.rating || null,
       reviewCount: place.userRatingCount || 0,
       lat: plat || null,

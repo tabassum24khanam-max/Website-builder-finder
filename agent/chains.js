@@ -27,28 +27,28 @@ const CHAIN_DENYLIST = [
   'interval plus crossfit', 'robeks', 'outback steakhouse', 'chillis', 'steak n shake', 'sonic drive', 'saudi binladin',
   'binladin group', 'bin laden group', 'مجموعة بن لادن', 'nesma & partners', 'nesma and partners', 'el seif engineering',
   'al-seif engineering', 'almabani', 'al mabani general contractors', 'المباني مقاولون عامون', 'albawani',
-  'al bawani', 'al-bawani', 'شركة البواني', 'shibh al jazira', 'sajco', 'kabbani construction', 'al muhaidib',
+  'al bawani', 'al-bawani', 'albawani company', 'shibh al jazira', 'sajco', 'kabbani construction', 'al muhaidib',
   'saudi oger', 'سعودي أوجيه', 'al yamama company', 'al ayuni', 'al-ayuni', 'العيوني للاستثمار والمقاولات',
   'al kifah contracting', 'alkifah contracting', 'al latifia', 'rolaco', 'al arrab contracting', 'consolidated contractors company',
   'arabtec', 'al habtoor', 'alec engineering', 'al naboodah', 'drake & scull', 'drake and scull', 'samsung c&t',
   'hyundai e&c', 'hyundai engineering', 'bechtel', 'china harbour', 'china state construction', 'cscec',
-  'larsen & toubro', 'l&t construction', 'vinci construction', 'bouygues', 'webuild', 'al jaber engineering',
+  'larsen & toubro', 'l&t construction', 'vinci construction', 'bouygues', 'webuild group', 'al jaber engineering',
   'al-rashid trading & contracting', 'al rashid trading and contracting', 'saudi services for electro mechanic',
   'dar al-handasah', 'dar al handasah', 'دار الهندسة شاعر', 'saudconsult', 'saud consult', 'saudi consulting services',
   'سعود كونسلت', 'zuhair fayez', 'زهير فايز', 'omrania', 'khatib & alami', 'khatib and alami', 'خطيب وعلمي',
-  'dar al riyadh consultants', 'abalkhail consulting', 'alfanar', 'شركة الفنار', 'مجموعة الفنار', 'aecom',
+  'dar al riyadh consultants', 'abalkhail consulting', 'alfanar group', 'alfanar company', 'مجموعة الفنار', 'aecom',
   'jacobs engineering', 'wsp global', 'atkinsrealis', 'ws atkins', 'arcadis', 'mott macdonald', 'ramboll',
-  'buro happold', 'hill international', 'fluor', 'kbr', 'emcor', 'gensler', 'foster + partners', 'foster and partners',
+  'buro happold', 'hill international', 'fluor corporation', 'kbr inc', 'emcor', 'gensler', 'foster + partners', 'foster and partners',
   'perkins and will', 'perkins&will', 'perkinswill', 'skidmore owings', 'hok architects', 'keo international',
-  'dewan architects', 'henning larsen', 'zaha hadid', 'albert speer', 'saudi diyar consultants', 'saudi architects',
-  'المعماريون السعوديون', 'parsons corporation', 'arabian oud', 'العربية للعود', 'abdul samad al qurashi',
+  'dewan architects', 'henning larsen', 'zaha hadid', 'albert speer', 'saudi diyar consultants', 
+  'parsons corporation', 'arabian oud', 'العربية للعود', 'abdul samad al qurashi',
   'abdulsamad alqurashi', 'abdul samad alqurashi', 'عبدالصمد القرشي', 'عبد الصمد القرشي', 'ibrahim al qurashi',
   'ibraheem alqurashi', 'إبراهيم القرشي', 'ابراهيم القرشي', 'ajmal perfumes', 'أجمل للعطور', 'اجمل للعطور',
-  'rasasi', 'الرصاصي', 'al haramain perfumes', 'الحرمين للعطور', 'swiss arabian', 'سويس أرابيان', 'سويس ارابيان',
-  'lattafa', 'لطافة', 'sephora', 'سيفورا', 'bath & body works', 'bath and body works', 'باث اند بودي وركس',
+  'rasasi perfumes', 'الرصاصي للعطور', 'al haramain perfumes', 'الحرمين للعطور', 'swiss arabian', 'سويس أرابيان', 'سويس ارابيان',
+  'lattafa perfumes', 'لطافة للعطور', 'sephora', 'سيفورا', 'bath & body works', 'bath and body works', 'باث اند بودي وركس',
   'deraah', 'درعة للعطور', 'al majed oud', 'al majed for oud', 'almajed for oud', 'aldakheel oud', 'al dakheel oud',
-  'banafa for oud', 'gazzaz', 'paris gallery', 'al rehab perfumes', 'الرحاب للعطور', 'nabeel perfumes', 'نبيل للعطور',
-  'afnan perfumes', 'asgharali', 'ard al zaafaran', 'ahmed al maghribi', 'hind al oud', 'oud elite', 'surrati',
+  'banafa for oud', 'gazzaz stores', 'paris gallery', 'al rehab perfumes', 'الرحاب للعطور', 'nabeel perfumes', 'نبيل للعطور',
+  'afnan perfumes', 'asgharali', 'ard al zaafaran', 'ahmed al maghribi', 'hind al oud', 'oud elite', 'surrati perfumes',
   'mikyajy', 'golden scent', 'l\'occitane', 'jo malone', 'diptyque', 'faces beauty',
 ];
 
@@ -59,7 +59,11 @@ function isChain(name) {
   const lower = String(name || '').toLowerCase();
   if (CHAIN_RES.some(re => re.test(lower))) return true;
   // "Branch" / "فرع" or a "#12" store number almost always means a franchise location.
-  if (/\bbranch\b|فرع|فروع|\s#\s*\d+/i.test(String(name || ''))) return true;
+  // A trailing store number ("Nahdi Pharmacy No. 12") is a branch too — but only
+  // at the END, so "Studio No. 5 Salon" is still a lead.
+  if (/\bbranch\b|فرع|فروع|\s#\s*\d+|\bno\.\s*\d+\s*$/i.test(String(name || ''))) return true;
+  // The Curves gym franchise, but not "Curves Hair Studio" / "Curves Beauty Salon".
+  if (/^curves\b(?!.*\b(?:hair|salon|beauty|barber|boutique|studio|nails?|spa)\b)/i.test(String(name || '').trim())) return true;
   return false;
 }
 

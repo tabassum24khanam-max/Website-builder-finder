@@ -152,20 +152,26 @@ function categoryInfo(category) {
 // Arab city in the area text when the country box was left empty.)
 const ARABIC_GL = new Set(['sa', 'ae', 'kw', 'qa', 'bh', 'om', 'eg', 'jo', 'lb', 'iq', 'ma', 'dz', 'tn', 'ly', 'sd', 'ye', 'sy', 'ps']);
 const ARABIC_CITY_RE = /\b(riyadh|jeddah|jiddah|dammam|khobar|dhahran|mecca|makkah|medina|madinah|taif|tabuk|abha|buraidah|hail|jubail|yanbu|dubai|abu dhabi|sharjah|ajman|doha|kuwait|manama|muscat|cairo|alexandria|amman)\b/i;
-function isArabicMarket(gl, areaText) {
-  return ARABIC_GL.has(String(gl || '').toLowerCase()) || ARABIC_CITY_RE.test(areaText || '') || /[؀-ۿ]/.test(areaText || '');
+// A recognised country decides on its own (so Alexandria VA / Medina OH /
+// Cairo IL stay English). Only when the country box is empty or unknown do we
+// fall back to the city name or Arabic script in the area text.
+function isArabicMarket(country, areaText) {
+  const { knownCountryCode } = require('./util');
+  const gl = knownCountryCode(country);
+  if (gl) return ARABIC_GL.has(gl);
+  return ARABIC_CITY_RE.test(areaText || '') || /[\u0600-\u06FF]/.test(areaText || '');
 }
 
 // Google Maps phrasings to run for a category in an area — the caller's own
 // category text first, then synonyms, then Arabic (Arabic markets only).
-function searchPhrases(category, { gl, areaText } = {}) {
+function searchPhrases(category, { country, areaText } = {}) {
   const info = categoryInfo(category);
   const out = [String(category || '').trim()];
   if (info) {
     // Interleave Arabic and English synonyms so a capped query list still
     // contains at least one of each.
     const en = info.extraQueries || [];
-    const ar = isArabicMarket(gl, areaText) ? (info.arabic || []) : [];
+    const ar = isArabicMarket(country, areaText) ? (info.arabic || []) : [];
     for (let i = 0; i < Math.max(en.length, ar.length); i++) { if (ar[i]) out.push(ar[i]); if (en[i]) out.push(en[i]); }
   }
   return out.filter((v, i, a) => v && a.findIndex(x => x.toLowerCase() === v.toLowerCase()) === i);

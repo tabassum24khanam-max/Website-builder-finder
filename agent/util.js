@@ -157,7 +157,29 @@ function cleanUrl(u) {
   try { new URL(s); return s.split('#')[0]; } catch { return null; }
 }
 
-const SOCIAL_OR_DIRECTORY = /instagram\.com|facebook\.com|fb\.com|tiktok\.com|linkedin\.com|youtube\.com|youtu\.be|twitter\.com|x\.com|snapchat\.com|pinterest\.|threads\.net|whatsapp\.com|wa\.me|t\.me|telegram\.|tripadvisor\.|yelp\.|foursquare\.|zomato\.|trustpilot\.|maps\.google|google\.[a-z.]+\/maps|goo\.gl\/maps|maps\.app|wikipedia\.org|wikiwand\.|wikidata\.|opentable\.|grubhub\.|doordash\.|ubereats\.|deliveroo\.|talabat\.|hungerstation\.|jahez\.|chefz\.|toyou\.|mrsool\.|swiggy\.|district\.in|noon\.com|amazon\.|booking\.com|agoda\.|expedia\.|hotels\.com|justdial\.|sulekha\.|menupages\.|wafyapp\.|mexil\.|linktr\.ee|bit\.ly|tinyurl\.|restaurants?-world\.|menu-world\.|menu-res\.|restaurant-?guru\.|wheree\.|near-place\.|top10place\.|places-world\.|\.menu-[a-z]+\.|restaurants?-guide\.|goto-where\.|taker\.io|finedinemenu\.|yallaqrcodes\.|mahally\.|mat3am\.|ksarestaurant\.|eyeofriyadh\.|cafesriyadh\.|saudicoffeecrafters\.|wanderboat\.|wanderlog\.|welcomesaudi\.|safarway\.|timeoutriyadh\.|whatsonsaudiarabia\.|qavashop\.|daymarkcoffeeguide\.|houseofsaud\.|the-fork\.|thefork\.|restaurantji\./i;
+const SOCIAL_OR_DIRECTORY = /instagram\.com|facebook\.com|fb\.com|tiktok\.com|linkedin\.com|youtube\.com|youtu\.be|twitter\.com|x\.com|snapchat\.com|pinterest\.|threads\.net|whatsapp\.com|wa\.me|t\.me|telegram\.|tripadvisor\.|yelp\.|foursquare\.|zomato\.|trustpilot\.|maps\.google|google\.[a-z.]+\/maps|goo\.gl\/maps|maps\.app|wikipedia\.org|wikiwand\.|wikidata\.|opentable\.|grubhub\.|doordash\.|ubereats\.|deliveroo\.|talabat\.|hungerstation\.|jahez\.|chefz\.|toyou\.|mrsool\.|swiggy\.|district\.in|noon\.com|amazon\.|booking\.com|agoda\.|expedia\.|hotels\.com|justdial\.|sulekha\.|menupages\.|wafyapp\.|mexil\.|linktr\.ee|bit\.ly|tinyurl\.|restaurants?-world\.|menu-world\.|menu-res\.|restaurant-?guru\.|wheree\.|near-place\.|top10place\.|places-world\.|\.menu-[a-z]+\.|restaurants?-guide\.|goto-where\.|taker\.io|finedinemenu\.|yallaqrcodes\.|mahally\.|mat3am\.|ksarestaurant\.|eyeofriyadh\.|cafesriyadh\.|saudicoffeecrafters\.|wanderboat\.|wanderlog\.|welcomesaudi\.|safarway\.|timeoutriyadh\.|whatsonsaudiarabia\.|qavashop\.|daymarkcoffeeguide\.|houseofsaud\.|the-fork\.|thefork\.|restaurantji\.|wa\.link|linkin\.bio|beacons\.ai|taplink\.|bio\.link|lnk\.bio|solo\.to|msha\.ke|maroof\.sa|sites\.google\.com|houzz\.|angi\.com|homeadvisor\.|bbb\.org|thumbtack\.|buildzoom\.|porch\.com|nextdoor\.|yellowpages\.|manta\.com|directoryksa\.|saudiayp\.|leadstal\.|gludo\.|protenders\.|opensooq\.|mourjan\.|haraj\.com|yango\.com|2gis\./i;
+
+// A Maps "website" that is really a WhatsApp chat link carries the business's
+// own number (first-party) — keep it instead of throwing it away.
+function whatsappPhoneFromUrl(url) {
+  const m = String(url || '').match(/(?:wa\.me\/|whatsapp\.com\/send\/?\?(?:[^#]*&)?phone=|whatsapp\.com\/send\?phone=)\+?(\d{8,15})/i);
+  return m ? '+' + m[1] : null;
+}
+
+// Distinctive part of an Arabic business name: drops the legal/generic words
+// (مؤسسة، شركة، مكتب، للمقاولات، للعطور ...) so "مؤسسة أبو خلود للمقاولات" →
+// ["أبو","خلود"]. Used to match a search result's title to the business when
+// the name has no Latin letters to compare against a domain.
+const AR_GENERIC = new Set(['مؤسسة','موسسة','شركة','شركه','مكتب','مجموعة','مجموعه','محل','محلات','معرض','مركز','دار',
+  'مقاولات','للمقاولات','والمقاولات','المقاولات','عامة','العامة','عامه','العامه','للتجارة','التجارية','للتجارة','والتجارة',
+  'المحدودة','محدودة','ذات','المسؤولية','مسؤولية','للعطور','عطور','العطور','والعطور','للعود','عود','العود','والبخور','للاستشارات',
+  'استشارات','الاستشارات','الهندسية','هندسية','هندسي','الهندسي','للهندسة','الهندسة','المعمارية','معمارية','معماري','للتصميم',
+  'تصميم','التصميم','والديكور','ديكور','الرياض','بالرياض','فرع','و','في','من','ال']);
+function arabicNameTokens(name) {
+  return String(name || '').replace(/[^\u0600-\u06FF\s]/g, ' ').split(/\s+/)
+    .map(w => w.replace(/[ًٌٍَُِّْـ]/g, '').trim())
+    .filter(w => w.length >= 2 && !AR_GENERIC.has(w));
+}
 
 function isSocialOrDirectory(url) {
   return SOCIAL_OR_DIRECTORY.test(url || '');
@@ -483,6 +505,12 @@ const COUNTRY_GL = {
 
 // gl is only a hint — the `location` string does the heavy geo-targeting — so a
 // sensible default ('us') is safe when the country isn't recognized.
+// Like getCountryCode, but null when the country text isn't one we recognise
+// (getCountryCode falls back to 'us', which must not be read as "known US").
+function knownCountryCode(country) {
+  return COUNTRY_GL[(country || '').trim().toLowerCase()] || null;
+}
+
 function getCountryCode(country) {
   return COUNTRY_GL[(country || '').trim().toLowerCase()] || 'us';
 }
@@ -493,5 +521,5 @@ module.exports = {
   extractPhones, isStrongPhone, bestPhone, pickPhone, normalizePhone, extractEmail, cleanSearchName,
   isValidPhone, isTollFreeNumber, toNational,
   parseCount, parseFollowers, parsePosts,
-  isInfluencerHandle, verifyHandle, getCountryCode, trackCost,
+  isInfluencerHandle, verifyHandle, getCountryCode, knownCountryCode, trackCost, whatsappPhoneFromUrl, arabicNameTokens,
 };

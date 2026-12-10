@@ -129,7 +129,15 @@ function buildUnion(tagPairs, radius, lat, lng, noWebsiteOnly, nameRegex) {
   // Name pass: in places where OSM tagging is thin/random (e.g. Saudi
   // contractors tagged building=commercial or office=yes), the business type
   // is in the NAME ("مؤسسة ... للمقاولات"). Only for categories that define one.
-  if (nameRegex) union += `nwr["name"~"${nameRegex.replace(/["\\]/g, '')}",i]${websiteFilter}(around:${radius},${lat},${lng});`;
+  // Only business-like elements: roads ("Engineering Drive"), campus buildings
+  // ("College of Engineering") and plain buildings must not come back as leads.
+  if (nameRegex) {
+    const re = nameRegex.replace(/["\\]/g, '');
+    for (const k of ['office', 'shop', 'craft', 'company']) {
+      union += `nwr["name"~"${re}",i]["${k}"]${websiteFilter}(around:${radius},${lat},${lng});`;
+    }
+    union += `nwr["name"~"${re}",i]["building"~"^(commercial|office|retail)$"][!"amenity"]${websiteFilter}(around:${radius},${lat},${lng});`;
+  }
   return union;
 }
 
@@ -264,7 +272,8 @@ function parseElements(data, category, limit, log, centerLat, centerLng) {
 
 function prettyCategory(t) {
   if (t.cuisine) return t.cuisine + (t.amenity ? ' ' + t.amenity : '');
-  return t.amenity || t.shop || t.tourism || t.office || t.leisure || t.craft || null;
+  // 'yes' (office=yes, shop=yes) is not a category — fall back to the searched one.
+  return [t.amenity, t.shop, t.tourism, t.office, t.leisure, t.craft].find(v => v && v !== 'yes' && v !== 'no') || null;
 }
 
 module.exports = { findBusinessesOSM, geocode, geocodeBest, reverseGeocode };
