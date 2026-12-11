@@ -125,7 +125,7 @@ async function findBusinessesPlaces({ category, location, city, neighborhood, zi
     if (seenIds.has(dupKey)) continue;
     seenIds.add(dupKey);
     if (place.businessStatus === 'CLOSED_PERMANENTLY') continue;
-    if (isChain(name)) { log(`⏭️  Chain skipped: ${name}`); continue; }
+    if (isChain(name, category)) { log(`⏭️  Chain skipped: ${name}`); continue; }
     const plat = place.location?.latitude, plng = place.location?.longitude;
     if (typeof plat === 'number' && typeof plng === 'number') {
       if (haversineKm(centerLat, centerLng, plat, plng) > filterKm) continue;

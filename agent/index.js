@@ -197,7 +197,7 @@ async function discover({ category, city, neighborhood, zip, country, lat, lng, 
     const loc = [neighborhood, city].filter(Boolean).join(', ') || zip || city;
     const raw = await findBusinessesOSM({ category, location: loc, country, lat: lat || null, lng: lng || null, radius_km: radius_km || 5, limit: (want || 30) * 2 + excludeSet.size, noWebsiteOnly: false, log });
     const filtered = raw.filter(x => {
-      if (isChain(x.name)) { log(`⏭️  Chain skipped: ${x.name}`); return false; }
+      if (isChain(x.name, category)) { log(`⏭️  Chain skipped: ${x.name}`); return false; }
       if (isAreaEcho(x.name, `${neighborhood || ''} ${zip || ''} ${city || ''} ${country || ''}`)) { log(`⏭️  Map label skipped: ${x.name}`); return false; }
       return true;
     }).slice(0, want * 2 + excludeSet.size); // extras are free: the loop stops at the target, and skips (website/no contact) need replacements

@@ -20,8 +20,8 @@ const { geocodeBest } = require('./osm');
 // ── Chain / franchise / SEO-spam fast filter ─────────────────────────────────
 const { isChain: isChainBase } = require('./chains');
 
-function isChain(name) {
-  if (isChainBase(name)) return true;
+function isChain(name, category) {
+  if (isChainBase(name, category)) return true;
   const pipes = (String(name || '').match(/\|/g) || []).length;
   if (pipes >= 2 && /\b(best|top|leading|premium|finest|no\.?\s*1)\b/i.test(name)) return true; // SEO-spam listing titles
   return false;
@@ -215,9 +215,12 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
       if (!name) continue;
       const key = name.toLowerCase();
       if (seen.has(key)) continue;
+      // Same Google place under another title (English vs Arabic name) — dedupe by its Maps id too.
+      if (p.cid && seen.has('cid:' + p.cid)) continue;
       seen.set(key, true);
+      if (p.cid) seen.set('cid:' + p.cid, true);
 
-      if (isChain(name)) { log(`⏭️  Chain/listing skipped: ${name}`); continue; }
+      if (isChain(name, category)) { log(`⏭️  Chain/listing skipped: ${name}`); continue; }
       if (isAreaEcho(name, areaEchoText)) { log(`⏭️  Map label skipped: ${name}`); continue; }
 
       // Small businesses often put an Instagram/TikTok/Linktree URL where the
@@ -284,10 +287,16 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
     const term = cats.mapsTerm(category);
     const catInfo = cats.categoryInfo(category);
     const arTerm = catInfo && catInfo.arabic && catInfo.arabic.length && cats.isArabicMarket(country, areaText) ? catInfo.arabic[0] : null;
-    for (const [zoom, page, q] of [['17z', 1, term], ['16z', 1, arTerm || term], ['16z', arTerm ? 1 : 2, term]]) {
+    // English pans keep their original order (17z, 16z p1, 16z p2); in Arabic
+    // markets the Arabic pan is slotted in second so it still runs when the
+    // pans fill the quota.
+    const pans = [['17z', 1, term], ...(arTerm ? [['16z', 1, arTerm]] : []), ['16z', 1, term], ['16z', 2, term]];
+    for (const [zoom, page, q] of pans) {
       if (candidates.length >= hardCap) break;
       try {
-        const body = { q, hl: q === arTerm ? 'ar' : 'en', ll: `@${center.lat},${center.lng},${zoom}` };
+        // hl 'en' even for the Arabic phrase: bilingual places then come back
+        // under the same title as in the English pans (no duplicate leads).
+        const body = { q, hl: 'en', ll: `@${center.lat},${center.lng},${zoom}` };
         if (page > 1) body.page = page;
         const raw = await serper('/maps', body, apiKey);
         const near = nearOnly(raw.places);
@@ -357,7 +366,7 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
       for (const b of (osmRaw || [])) {
         const key = (b.name || '').toLowerCase().trim();
         if (!key || seen.has(key)) continue;
-        if (isChain(b.name) || isAreaEcho(b.name, areaEchoText)) continue;
+        if (isChain(b.name, category) || isAreaEcho(b.name, areaEchoText)) continue;
         // Fuzzy dedupe: same normalized name core as a Google candidate → same place.
         const core = normalizeForMatch(b.name);
         if (core && candidates.some(c => normalizeForMatch(c.biz.name) === core)) continue;

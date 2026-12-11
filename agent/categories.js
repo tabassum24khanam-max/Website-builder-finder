@@ -162,7 +162,7 @@ const CATEGORIES = {
   "Marketing Agencies": {
     aliases: ["marketing agency", "marketing agencies", "digital marketing", "digital marketing agency", "advertising agency", "advertising agencies", "ad agency", "branding agency", "social media agency", "social media marketing", "creative agency", "marketing consultant", "وكالة تسويق", "وكالات تسويق", "وكالة تسويق رقمي", "تسويق رقمي", "التسويق الرقمي", "تسويق الكتروني", "تسويق إلكتروني", "وكالة إعلانية", "وكالة اعلانية", "وكالة دعاية وإعلان", "دعاية وإعلان", "دعاية واعلان"],
     osm: [["office", "advertising_agency"], ["office", "marketing"], ["office", "graphic_design"]],
-    osmNameRegex: "وكالة تسويق|تسويق رقمي|التسويق الرقمي|تسويق الكتروني|تسويق إلكتروني|التسويق الالكتروني|التسويق الإلكتروني|دعاية وإعلان|دعاية واعلان|دعاية والإعلان|دعاية والاعلان|دعايه واعلان|وكالة إعلان|وكالة اعلان|marketing agency|digital marketing|advertising agency|branding|creative agency|social media",
+    osmNameRegex: "وكالة تسويق|تسويق رقمي|التسويق الرقمي|تسويق الكتروني|تسويق إلكتروني|التسويق الالكتروني|التسويق الإلكتروني|وكالة إعلان|وكالة اعلان|marketing agency|digital marketing|advertising agency|branding|creative agency|social media",
     placesTypes: ["marketing_consultant"],
     mapsTerm: "digital marketing agency",
     extraQueries: ["marketing agency", "social media marketing agency"],
@@ -171,7 +171,7 @@ const CATEGORIES = {
   "Interior Design": {
     aliases: ["interior design", "interior designer", "interior designers", "interior design office", "interior decor", "interior decoration", "interior fit-out", "fit-out", "fit out", "fitout", "تصميم داخلي", "مصمم داخلي", "مصممة داخلية", "تصاميم داخلية", "ديكور داخلي", "شركة ديكور", "مكتب ديكور", "تشطيبات داخلية", "فت اوت"],
     osm: [["office", "interior_design"], ["craft", "interior_work"], ["craft", "interior_decorator"]],
-    osmNameRegex: "تصميم داخلي|تصاميم داخلية|ديكور داخلي|للديكور|ديكورات|تشطيبات داخلية|interior design|interior decor|interiors|fit[- ]?out",
+    osmNameRegex: "تصميم داخلي|تصاميم داخلية|ديكور داخلي|تشطيبات داخلية|interior design|interior decor|fit[- ]?out (company|contract|works|solutions)",
     placesTypes: [],
     mapsTerm: "interior design company",
     extraQueries: ["interior design office", "fit out company"],
@@ -207,7 +207,7 @@ const CATEGORIES = {
   "Travel Agencies": {
     aliases: ["travel agency", "travel agencies", "travel agent", "travel agents", "travel and tourism", "tourism agency", "tour operator", "tour operators", "tour agency", "umrah agency", "umrah office", "hajj and umrah", "وكالة سفر", "وكالات سفر", "وكالة سفر وسياحة", "وكالات السفر والسياحة", "مكتب سفريات", "مكاتب سفريات", "سفر وسياحة", "للسفر والسياحة", "حج وعمرة", "مكتب عمرة"],
     osm: [["shop", "travel_agency"], ["office", "travel_agent"], ["office", "travel_agency"]],
-    osmNameRegex: "للسفر|سفريات|للسياحة|السفر والسياحة|للرحلات|عمرة|عمره|umrah|travels|(^| )tours|travel ?(agency|agent|&|and|service)",
+    osmNameRegex: "خدمات العمرة|للحج والعمرة|حج وعمرة|رحلات عمرة|للسفر والسياحة|سفر وسياحة|سفريات|للسياحة|للرحلات|umrah|travels|(^| )tours|travel ?(agency|agent|&|and|service)",
     placesTypes: ["travel_agency", "tour_agency"],
     mapsTerm: "travel agency",
     extraQueries: ["travel and tourism agency", "umrah and hajj services"],
@@ -223,10 +223,10 @@ const CATEGORIES = {
     arabic: ["مكتب ترجمة معتمدة", "مكتب ترجمة"],
   },
   "Logistics & Shipping": {
-    aliases: ["logistics", "logistics & shipping", "logistics and shipping", "shipping company", "shipping companies", "freight", "freight forwarder", "freight forwarding", "cargo", "cargo company", "customs clearance", "customs broker", "customs brokerage", "courier company", "movers", "moving company", "furniture movers", "شركة شحن", "شركات شحن", "شحن دولي", "الشحن الدولي", "شحن بري", "شحن جوي", "شحن بحري", "تخليص جمركي", "التخليص الجمركي", "مخلص جمركي", "مكتب تخليص جمركي", "خدمات لوجستية", "الخدمات اللوجستية", "شركة لوجستية", "نقل عفش", "نقل العفش", "نقل اثاث", "نقل أثاث", "نقل الاثاث", "نقل الأثاث"],
-    osm: [["office", "logistics"], ["office", "transport"], ["office", "moving_company"], ["office", "courier"], ["office", "shipping_agent"]],
-    osmNameRegex: "للشحن|شركة شحن|شحن دولي|شحن بري|شحن جوي|شحن بحري|الشحن الدولي|الشحن البري|الشحن الجوي|الشحن البحري|تخليص جمرك|تخليص الجمرك|مخلص جمرك|مخلص الجمرك|لوجستي|نقل عفش|نقل العفش|نقل اثاث|نقل الاثاث|نقل أثاث|نقل الأثاث|cargo|freight|logistic|shipping|customs clear|movers",
-    placesTypes: ["shipping_service", "courier_service", "moving_company"],
+    aliases: ["logistics", "logistics & shipping", "logistics and shipping", "shipping company", "shipping companies", "freight", "freight forwarder", "freight forwarding", "cargo", "cargo company", "customs clearance", "customs broker", "customs brokerage", "courier company", "شركة شحن", "شركات شحن", "شحن دولي", "الشحن الدولي", "شحن بري", "شحن جوي", "شحن بحري", "تخليص جمركي", "التخليص الجمركي", "مخلص جمركي", "مكتب تخليص جمركي", "خدمات لوجستية", "الخدمات اللوجستية", "شركة لوجستية"],
+    osm: [["office", "logistics"], ["office", "transport"], ["office", "courier"], ["office", "shipping_agent"]],
+    osmNameRegex: "للشحن|شركة شحن|شحن دولي|شحن بري|شحن جوي|شحن بحري|الشحن الدولي|الشحن البري|الشحن الجوي|الشحن البحري|تخليص جمرك|تخليص الجمرك|مخلص جمرك|مخلص الجمرك|لوجستي|cargo|freight|logistic|shipping|customs clear",
+    placesTypes: ["shipping_service", "courier_service"],
     mapsTerm: "shipping company",
     extraQueries: ["freight forwarder", "customs clearance office"],
     arabic: ["شركة شحن", "مكتب تخليص جمركي"],
