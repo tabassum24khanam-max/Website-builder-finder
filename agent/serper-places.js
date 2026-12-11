@@ -277,10 +277,17 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
     const nearOnly = (places) => (places || []).filter(p =>
       typeof p.latitude === 'number' && typeof p.longitude === 'number' &&
       haversineKm(center.lat, center.lng, p.latitude, p.longitude) <= probeKeepKm);
-    for (const [zoom, page] of [['17z', 1], ['16z', 1], ['16z', 2]]) {
+    // In Arabic-speaking areas, categories with an Arabic phrasing use it for
+    // the middle pan — the pans alone often fill the quota, and many Gulf
+    // businesses are listed only in Arabic.
+    const cats = require('./categories');
+    const term = cats.mapsTerm(category);
+    const catInfo = cats.categoryInfo(category);
+    const arTerm = catInfo && catInfo.arabic && catInfo.arabic.length && cats.isArabicMarket(country, areaText) ? catInfo.arabic[0] : null;
+    for (const [zoom, page, q] of [['17z', 1, term], ['16z', 1, arTerm || term], ['16z', arTerm ? 1 : 2, term]]) {
       if (candidates.length >= hardCap) break;
       try {
-        const body = { q: require('./categories').mapsTerm(category), hl: 'en', ll: `@${center.lat},${center.lng},${zoom}` };
+        const body = { q, hl: q === arTerm ? 'ar' : 'en', ll: `@${center.lat},${center.lng},${zoom}` };
         if (page > 1) body.page = page;
         const raw = await serper('/maps', body, apiKey);
         const near = nearOnly(raw.places);
