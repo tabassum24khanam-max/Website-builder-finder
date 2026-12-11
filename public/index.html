@@ -244,6 +244,8 @@
   .search-layout { display: flex; flex-direction: column; gap: 20px; }
 
   /* Category chips */
+  .chip-group-title { font-size: 11px; font-weight: 600; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.4px; margin: 10px 0 6px; }
+  .chip-group-title:first-child { margin-top: 2px; }
   .chip-grid {
     display: flex;
     flex-wrap: wrap;
@@ -1622,23 +1624,47 @@
         <!-- Category chips -->
         <div class="form-group" style="margin-bottom:16px;">
           <label class="form-label">Business Category</label>
-          <div class="chip-grid" id="category-chips">
-            <div class="chip" data-cat="Restaurants">🍽 Restaurants</div>
-            <div class="chip" data-cat="Cafes">☕ Cafes</div>
-            <div class="chip" data-cat="Barbershops">✂️ Barbershops</div>
-            <div class="chip" data-cat="Salons">💅 Salons</div>
-            <div class="chip" data-cat="Clinics">🏥 Clinics</div>
-            <div class="chip" data-cat="Gyms">💪 Gyms</div>
-            <div class="chip" data-cat="Bakeries">🥐 Bakeries</div>
-            <div class="chip" data-cat="Pharmacies">💊 Pharmacies</div>
-            <div class="chip" data-cat="Dental">🦷 Dental</div>
-            <div class="chip" data-cat="Hotels">🏨 Hotels</div>
-            <div class="chip" data-cat="Car Repair">🔧 Car Repair</div>
-            <div class="chip" data-cat="Law Offices">⚖️ Law Offices</div>
-            <div class="chip" data-cat="Contracting Companies">🏗️ Contracting</div>
-            <div class="chip" data-cat="Engineering Contracting">📐 Engineering</div>
-            <div class="chip" data-cat="Architecture Firms">🏛️ Architecture</div>
-            <div class="chip" data-cat="Perfume Shops">🧴 Perfume Shops</div>
+          <div id="category-chips">
+            <div class="chip-group-title">🛍️ Food &amp; shops</div>
+            <div class="chip-grid">
+              <div class="chip" data-cat="Restaurants">🍽 Restaurants</div>
+              <div class="chip" data-cat="Cafes">☕ Cafes</div>
+              <div class="chip" data-cat="Bakeries">🥐 Bakeries</div>
+              <div class="chip" data-cat="Perfume Shops">🧴 Perfume Shops</div>
+              <div class="chip" data-cat="Pharmacies">💊 Pharmacies</div>
+              <div class="chip" data-cat="Hotels">🏨 Hotels</div>
+            </div>
+            <div class="chip-group-title">💇 Health &amp; beauty</div>
+            <div class="chip-grid">
+              <div class="chip" data-cat="Barbershops">✂️ Barbershops</div>
+              <div class="chip" data-cat="Salons">💅 Salons</div>
+              <div class="chip" data-cat="Clinics">🏥 Clinics</div>
+              <div class="chip" data-cat="Dental">🦷 Dental</div>
+              <div class="chip" data-cat="Gyms">💪 Gyms</div>
+            </div>
+            <div class="chip-group-title">🏗️ Construction &amp; design</div>
+            <div class="chip-grid">
+              <div class="chip" data-cat="Contracting Companies">🏗️ Contracting</div>
+              <div class="chip" data-cat="Engineering Contracting">📐 Engineering</div>
+              <div class="chip" data-cat="Architecture Firms">🏛️ Architecture</div>
+              <div class="chip" data-cat="Interior Design">🛋️ Interior Design</div>
+              <div class="chip" data-cat="Car Repair">🔧 Car Repair</div>
+            </div>
+            <div class="chip-group-title">🏢 Companies &amp; offices</div>
+            <div class="chip-grid">
+              <div class="chip" data-cat="Consulting Firms">💼 Consulting</div>
+              <div class="chip" data-cat="Real Estate Offices">🏠 Real Estate</div>
+              <div class="chip" data-cat="Accounting &amp; Audit">🧾 Accounting</div>
+              <div class="chip" data-cat="Law Offices">⚖️ Law Offices</div>
+              <div class="chip" data-cat="Marketing Agencies">📣 Marketing</div>
+              <div class="chip" data-cat="IT &amp; Software Companies">💻 IT &amp; Software</div>
+              <div class="chip" data-cat="Recruitment Agencies">🧑‍💼 Recruitment</div>
+              <div class="chip" data-cat="Insurance Agencies">🛡️ Insurance</div>
+              <div class="chip" data-cat="Travel Agencies">✈️ Travel</div>
+              <div class="chip" data-cat="Translation Offices">🌐 Translation</div>
+              <div class="chip" data-cat="Logistics &amp; Shipping">📦 Logistics</div>
+              <div class="chip" data-cat="Event Management">🎉 Events</div>
+            </div>
           </div>
         </div>
 
