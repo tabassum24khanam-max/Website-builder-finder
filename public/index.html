@@ -1969,6 +1969,13 @@
       </div>
 
       <div class="panel">
+        <div class="panel-header"><span class="panel-title">AI usage (DeepSeek / OpenAI)</span>
+          <button class="btn btn-ghost btn-sm" style="margin-left:auto;" onclick="loadOwnerAIUsage()">↻</button>
+        </div>
+        <div id="owner-ai-usage" style="font-size:13px;color:var(--text-dim);">Loading…</div>
+      </div>
+
+      <div class="panel">
         <div class="panel-header"><span class="panel-title">Users</span>
           <input type="search" id="owner-user-search" placeholder="Search email…" oninput="renderOwnerUsers()" style="margin-left:auto;padding:6px 10px;background:var(--surface2);border:1px solid var(--border);border-radius:6px;color:var(--text);font-family:inherit;font-size:13px;max-width:220px;">
         </div>
@@ -3515,6 +3522,7 @@ async function loadOwnerData() {
 
   loadOwnerMessages();
   loadOwnerAudit();
+  loadOwnerAIUsage();
 
   apiFetch('/api/owner/billing-health').then(r => r.json()).then(renderOwnerHealth).catch(e => {
     document.getElementById('owner-serper-accounts').innerHTML = `<div class="text-dim" style="font-size:13px;">Could not load health data: ${escHtml(e.message)}</div>`;
@@ -3683,6 +3691,31 @@ function loadOwnerAudit() {
     if (!Array.isArray(rows) || !rows.length) { tb.innerHTML = '<tr><td colspan="4" style="color:var(--text-dim);">Nothing yet — actions you take on customers will be listed here.</td></tr>'; return; }
     tb.innerHTML = rows.map(r => `<tr><td>${new Date(String(r.created_at).replace(' ', 'T') + 'Z').toLocaleString()}</td><td>${escHtml(r.action)}</td><td>${escHtml(r.target_email || '')}</td><td>${escHtml(r.detail || '')}</td></tr>`).join('');
   }).catch(() => {});
+}
+
+const AI_FEATURE_LABELS = { 'phone-hunt': '📞 Phone hunting', 'deep-research': '🤖 AI Deep Research', 'query-variants': '🧠 Search wording', other: 'Other' };
+function loadOwnerAIUsage() {
+  const el = document.getElementById('owner-ai-usage');
+  if (!el) return;
+  apiFetch('/api/owner/ai-usage').then(r => r.json()).then(u => {
+    if (!u.provider) { el.innerHTML = 'No AI key is set — the app makes no AI requests.'; return; }
+    const fmt = n => (n || 0).toLocaleString();
+    const over = u.lastHour.tokens >= u.alertLimits.tokensPerHour || u.lastHour.requests >= u.alertLimits.requestsPerHour;
+    const card = (label, v) => `<div class="owner-stat-card"><div class="owner-stat-value" style="font-size:20px;">${fmt(v.requests)}</div><div class="owner-stat-label">${label} — ${fmt(v.tokens)} tokens</div></div>`;
+    const maxReq = Math.max(1, ...u.byHour48h.map(h => h.requests));
+    const bars = u.byHour48h.map(h => {
+      const d = new Date(h.hour);
+      return `<div title="${d.toLocaleString()} — ${h.requests} requests, ${fmt(h.tokens)} tokens" style="flex:1;min-width:3px;background:var(--amber);opacity:.85;height:${Math.max(2, Math.round(60 * h.requests / maxReq))}px;border-radius:2px 2px 0 0;"></div>`;
+    }).join('');
+    el.innerHTML = `
+      <div style="margin-bottom:10px;">Provider: <strong style="color:var(--text);">${escHtml(u.provider)}</strong>${over ? ' · <span style="color:var(--red);font-weight:600;">⚠️ Above the alert limit this hour</span>' : ''}</div>
+      <div class="owner-stat-grid" style="margin-bottom:12px;">${card('Last hour', u.lastHour)}${card('Last 24 hours', u.last24h)}${card('Last 7 days', u.last7d)}</div>
+      <div style="font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.4px;margin:6px 0;">What used it (24h)</div>
+      ${u.byFeature24h.length ? u.byFeature24h.map(f => healthRow(true, AI_FEATURE_LABELS[f.feature] || f.feature, `${fmt(f.requests)} requests · ${fmt((f.prompt_tokens || 0) + (f.completion_tokens || 0))} tokens${f.failed ? ' · ' + f.failed + ' failed' : ''}`)).join('') : '<div>No AI requests in the last 24 hours.</div>'}
+      <div style="font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.4px;margin:12px 0 6px;">Requests per hour (last 48h)</div>
+      <div style="display:flex;align-items:flex-end;gap:2px;height:64px;border-bottom:1px solid var(--border);">${bars || '<span style="font-size:12px;">No data yet</span>'}</div>
+      <div style="font-size:11.5px;margin-top:8px;">You get an email (if Gmail is set up) and a 🚨 line in the Railway log when one hour goes above ${fmt(u.alertLimits.requestsPerHour)} requests or ${fmt(u.alertLimits.tokensPerHour)} tokens. Change with AI_ALERT_REQUESTS_PER_HOUR / AI_ALERT_TOKENS_PER_HOUR.</div>`;
+  }).catch(e => { el.textContent = 'Could not load AI usage: ' + e.message; });
 }
 
 function healthRow(ok, label, detail) {

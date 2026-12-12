@@ -52,7 +52,7 @@ async function generateQueryVariants(category, areaText, country, log) {
   const base = [`${category} in ${areaText}`, ...phrases.slice(1).map(p => `${p} ${areaText}`), `${category} near ${areaText}`];
 
   const { getAI } = require('./ai-client');
-  const ai = getAI('fast', { timeoutMs: 15000, maxRetries: 1 });
+  const ai = getAI('fast', { timeoutMs: 15000, maxRetries: 1, feature: 'query-variants' });
   if (!ai) return base;
 
   try {

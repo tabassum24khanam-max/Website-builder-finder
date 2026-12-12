@@ -52,6 +52,20 @@ db.exec(`
     PRIMARY KEY (user_id, category_key, city_key, name_key)
   );
 
+  -- One row per AI (DeepSeek/OpenAI) request, so the owner can see exactly
+  -- what spends the AI budget, when, and how much — without Railway logs.
+  CREATE TABLE IF NOT EXISTS ai_usage (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    at                INTEGER NOT NULL,          -- ms since epoch
+    feature           TEXT NOT NULL,             -- phone-hunt | deep-research | query-variants | other
+    provider          TEXT,
+    model             TEXT,
+    prompt_tokens     INTEGER NOT NULL DEFAULT 0,
+    completion_tokens INTEGER NOT NULL DEFAULT 0,
+    ok                INTEGER NOT NULL DEFAULT 1
+  );
+  CREATE INDEX IF NOT EXISTS idx_ai_usage_at ON ai_usage(at);
+
   CREATE TABLE IF NOT EXISTS sessions (
     sid     TEXT PRIMARY KEY,
     data    TEXT NOT NULL,
@@ -450,4 +464,24 @@ function logAdminAction(action, user, detail) {
   q.insertAdminAction.run({ action, target_user_id: user ? user.id : null, target_email: user ? user.email : null, detail: detail ? String(detail).slice(0, 500) : null });
 }
 
-module.exports = { db, q, dataDir, deleteUserCompletely, logAdminAction, sweepStaleSearches, rememberBusiness, previouslySeenNames, nameKey };
+// ── AI usage tracking ────────────────────────────────────────────────────────
+const insertAIUsage = db.prepare('INSERT INTO ai_usage (at, feature, provider, model, prompt_tokens, completion_tokens, ok) VALUES (?, ?, ?, ?, ?, ?, ?)');
+function recordAIUsage({ feature, provider, model, promptTokens = 0, completionTokens = 0, ok = true }) {
+  try { insertAIUsage.run(Date.now(), feature || 'other', provider || null, model || null, promptTokens | 0, completionTokens | 0, ok ? 1 : 0); } catch (_) {}
+}
+function aiUsageSince(sinceMs) {
+  return db.prepare(`SELECT feature, COUNT(*) AS requests, SUM(prompt_tokens) AS prompt_tokens, SUM(completion_tokens) AS completion_tokens,
+    SUM(CASE WHEN ok = 0 THEN 1 ELSE 0 END) AS failed FROM ai_usage WHERE at >= ? GROUP BY feature ORDER BY requests DESC`).all(sinceMs);
+}
+function aiUsageByHour(sinceMs) {
+  return db.prepare(`SELECT (at / 3600000) * 3600000 AS hour, COUNT(*) AS requests, SUM(prompt_tokens + completion_tokens) AS tokens
+    FROM ai_usage WHERE at >= ? GROUP BY hour ORDER BY hour`).all(sinceMs);
+}
+function aiTokensSince(sinceMs) {
+  const r = db.prepare('SELECT COUNT(*) AS requests, COALESCE(SUM(prompt_tokens + completion_tokens), 0) AS tokens FROM ai_usage WHERE at >= ?').get(sinceMs);
+  return r || { requests: 0, tokens: 0 };
+}
+// Keep 90 days of history.
+try { db.prepare('DELETE FROM ai_usage WHERE at < ?').run(Date.now() - 90 * 864e5); } catch (_) {}
+
+module.exports = { db, q, dataDir, deleteUserCompletely, logAdminAction, sweepStaleSearches, recordAIUsage, aiUsageSince, aiUsageByHour, aiTokensSince, rememberBusiness, previouslySeenNames, nameKey };

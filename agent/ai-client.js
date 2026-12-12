@@ -19,7 +19,7 @@ const PLACEHOLDER = /paste-your-key/i;
 
 const _clients = new Map(); // config signature → OpenAI client
 
-function getAI(kind = 'fast', { timeoutMs = 30000, maxRetries = 0 } = {}) {
+function getAI(kind = 'fast', { timeoutMs = 30000, maxRetries = 0, feature = null } = {}) {
   const dsKey = process.env.DEEPSEEK_API_KEY;
   const oaKey = process.env.OPENAI_API_KEY;
 
@@ -45,7 +45,33 @@ function getAI(kind = 'fast', { timeoutMs = 30000, maxRetries = 0 } = {}) {
   if (!_clients.has(sig)) {
     _clients.set(sig, new OpenAI({ apiKey, baseURL, timeout: timeoutMs, maxRetries }));
   }
-  return { client: _clients.get(sig), model, fallbackModel, provider };
+  return { client: instrument(_clients.get(sig), provider, feature || (kind === 'deep' ? 'deep-research' : 'other')), model, fallbackModel, provider };
+}
+
+// Every AI request is recorded (feature, model, tokens) so the owner dashboard
+// can show exactly what spends the AI budget — and alert if it suddenly spikes.
+function instrument(client, provider, feature) {
+  return {
+    chat: { completions: { create: async (args, opts) => {
+      let resp;
+      try {
+        resp = await client.chat.completions.create(args, opts);
+      } catch (e) {
+        record(feature, provider, args && args.model, null, false);
+        throw e;
+      }
+      record(feature, provider, (resp && resp.model) || (args && args.model), resp && resp.usage, true);
+      return resp;
+    } } },
+  };
+}
+
+function record(feature, provider, model, usage, ok) {
+  try {
+    const { recordAIUsage } = require('../db');
+    recordAIUsage({ feature, provider, model, promptTokens: usage ? usage.prompt_tokens : 0, completionTokens: usage ? usage.completion_tokens : 0, ok });
+    require('./ai-alert').check();
+  } catch (_) { /* tracking must never break a search */ }
 }
 
 const aiConfigured = () => !!getAI();

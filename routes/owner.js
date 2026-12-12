@@ -326,4 +326,24 @@ router.post('/messages/:id/reply', requireOwner, async (req, res) => {
 
 router.get('/audit', requireOwner, (req, res) => res.json(q.listAdminActions.all()));
 
+// What is spending the AI (DeepSeek/OpenAI) budget — counted inside the app
+// itself, so no Railway logs or paid Railway token are needed.
+router.get('/ai-usage', requireOwner, (req, res) => {
+  const { aiUsageSince, aiUsageByHour, aiTokensSince } = require('../db');
+  const now = Date.now();
+  const ai = require('../agent/ai-client').getAI();
+  res.json({
+    provider: ai ? `${ai.provider} (${ai.model})` : null,
+    lastHour: aiTokensSince(now - 3600e3),
+    last24h: aiTokensSince(now - 24 * 3600e3),
+    last7d: aiTokensSince(now - 7 * 24 * 3600e3),
+    byFeature24h: aiUsageSince(now - 24 * 3600e3),
+    byHour48h: aiUsageByHour(now - 48 * 3600e3),
+    alertLimits: {
+      tokensPerHour: parseInt(process.env.AI_ALERT_TOKENS_PER_HOUR, 10) || 3000000,
+      requestsPerHour: parseInt(process.env.AI_ALERT_REQUESTS_PER_HOUR, 10) || 300,
+    },
+  });
+});
+
 module.exports = router;

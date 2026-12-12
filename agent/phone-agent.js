@@ -96,7 +96,7 @@ async function runTool(toolName, args, serperKey, country) {
 async function findPhone({ name, city, country, website, instagramHandle }, log) {
   // Any AI provider works (DeepSeek/OpenAI) — the search tool itself is keyless.
   const serperKey = process.env.SERPER_API_KEY;
-  const ai = getAI('fast', { timeoutMs: 20000 });
+  const ai = getAI('fast', { timeoutMs: 20000, feature: 'phone-hunt' });
   if (!ai) return null;
 
   const sn = cleanSearchName(name);

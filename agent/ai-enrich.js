@@ -133,7 +133,7 @@ function harvest(text, name, cc, store, srcIdx = 0) {
 async function aiEnrich({ name, city, country, website, instagramHandle }, log) {
   // Any AI provider works (DeepSeek/OpenAI) — the search tool itself is keyless.
   const serperKey = process.env.SERPER_API_KEY;
-  const ai = getAI('deep', { timeoutMs: 30000 });
+  const ai = getAI('deep', { timeoutMs: 30000, feature: 'deep-research' });
   if (!ai) return { phone: null, instagram: instagramHandle || null, tiktok: null, website: website || null };
 
   const cc = getCountryCode(country);
