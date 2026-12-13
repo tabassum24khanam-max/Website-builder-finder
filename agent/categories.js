@@ -293,4 +293,47 @@ function mapsTerm(category) {
   return (info && info.mapsTerm) || category;
 }
 
-module.exports = { CATEGORIES, resolveCategoryKey, categoryInfo, searchPhrases, mapsTerm, isArabicMarket };
+// ── Off-category results ─────────────────────────────────────────────────────
+// Google Maps searches are fuzzy: "contracting company" near a pin also returns
+// real-estate offices, furniture shops, etc. Each result carries Google's own
+// category label ("Real estate agency"); when that label clearly means a
+// DIFFERENT one of our categories, drop it — unless the business name itself
+// says it does what was searched ("عقارات ومقاولات" stays in a Contracting
+// search). Only for the company/construction categories (the ones with an
+// osmNameRegex); the original consumer categories are untouched.
+const RELATED = [
+  ['Contracting Companies', 'Engineering Contracting', 'Architecture Firms', 'Interior Design'],
+  ['Consulting Firms', 'Engineering Contracting', 'Accounting & Audit', 'Marketing Agencies', 'IT & Software Companies', 'Law Offices', 'Real Estate Offices'],
+  ['Travel Agencies', 'Logistics & Shipping'],
+  ['Marketing Agencies', 'Event Management', 'IT & Software Companies'],
+  ['Restaurants', 'Cafes', 'Bakeries'], ['Barbershops', 'Salons'], ['Clinics', 'Dental', 'Pharmacies'],
+];
+const related = (a, b) => a === b || RELATED.some(g => g.includes(a) && g.includes(b));
+
+// Google label ("Real estate agency", "General contractor") → our category, if any.
+function labelCategory(label) {
+  const l = String(label || '').toLowerCase().trim();
+  if (!l) return null;
+  const direct = resolveCategoryKey(l);
+  if (direct) return direct;
+  let best = null, bestLen = 0;
+  for (const [alias, key] of LOOKUP) {
+    if (alias.length >= 5 && /^[a-z &'-]+$/.test(alias) && alias.length > bestLen && new RegExp('\\b' + alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '\\b').test(l)) { best = key; bestLen = alias.length; }
+  }
+  return best;
+}
+
+function isOffCategory(searchedCategory, googleLabel, name) {
+  const key = resolveCategoryKey(searchedCategory);
+  if (!key || !CATEGORIES[key].osmNameRegex) return false;
+  if (key === 'Consulting Firms') return false; // "anything with consulting" — never second-guess it
+  const other = labelCategory(googleLabel);
+  if (!other || related(key, other)) return false;
+  try { if (new RegExp(CATEGORIES[key].osmNameRegex, 'i').test(String(name || ''))) return false; } catch (_) {}
+  // The name itself says it ("Sky Travel" in a Travel search) → keep.
+  const word = String(CATEGORIES[key].mapsTerm || '').toLowerCase().split(/\s+/)[0];
+  if (word && word.length >= 5 && String(name || '').toLowerCase().includes(word)) return false;
+  return true;
+}
+
+module.exports = { CATEGORIES, resolveCategoryKey, categoryInfo, searchPhrases, mapsTerm, isArabicMarket, isOffCategory, labelCategory };

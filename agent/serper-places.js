@@ -221,6 +221,8 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
       if (p.cid) seen.set('cid:' + p.cid, true);
 
       if (isChain(name, category)) { log(`⏭️  Chain/listing skipped: ${name}`); continue; }
+      const gLabel = p.category || p.type || (Array.isArray(p.types) ? p.types[0] : '');
+      if (require('./categories').isOffCategory(category, gLabel, name)) { log(`⏭️  Different type of business skipped: ${name} (${gLabel})`); continue; }
       if (isAreaEcho(name, areaEchoText)) { log(`⏭️  Map label skipped: ${name}`); continue; }
 
       // Small businesses often put an Instagram/TikTok/Linktree URL where the
@@ -500,6 +502,8 @@ async function enrichBusiness(business, location, country, log) {
 
   const nameCore = normalizeForMatch(business.name);
   const organic = data.organic || [];
+  // Kept for own-website detection (an email like info@company.com in a directory snippet).
+  business._results = organic.map(r => ({ title: r.title, snippet: r.snippet, link: r.link }));
 
   // Gather phone candidates from all sources, then pick by consensus (a real
   // number recurs; the wrong toll-free appears once) — fixes the ON Cafe bug.
@@ -580,6 +584,7 @@ async function backfillWebsitePhone(business, city, country, log) {
   catch { return business; }
   const kg = data.knowledgeGraph || {};
   const organic = data.organic || [];
+  business._results = (business._results || []).concat(organic.map(r => ({ title: r.title, snippet: r.snippet, link: r.link })));
 
   if (kg.website && isSocialOrDirectory(kg.website) && !business.instagramHint) {
     const social = extractSocialHandle(kg.website);

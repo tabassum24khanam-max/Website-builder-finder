@@ -20,6 +20,7 @@ function request(method, path, { body, basicAuth, token } = {}) {
 
     const req = https.request({ hostname: baseHost(), path, method, headers }, res => {
       let d = '';
+      res.setEncoding('utf8'); // decode multi-byte (Arabic) characters safely across chunks
       res.on('data', c => d += c);
       res.on('end', () => {
         let j;

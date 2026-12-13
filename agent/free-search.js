@@ -17,6 +17,7 @@ function get(url, timeoutMs = 22000) {
       headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36', 'Accept': 'text/plain, text/markdown, */*' },
     }, res => {
       let d = '';
+      res.setEncoding('utf8'); // decode multi-byte (Arabic) characters safely across chunks
       res.on('data', c => { d += c; if (d.length > 300000) res.destroy(); });
       res.on('end', () => resolve({ status: res.statusCode, body: d }));
       res.on('close', () => resolve({ status: res.statusCode, body: d }));

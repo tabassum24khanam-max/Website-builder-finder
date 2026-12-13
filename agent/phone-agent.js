@@ -132,14 +132,15 @@ After your research, output ONLY the phone number you saw, or NOT_FOUND. No othe
   const candidates = [];
   let seenDigits = ''; // concatenated digits of everything the agent actually read
 
-  for (let step = 0; step < 6; step++) {
+  const MAX_STEPS = 4; // was 6 — each step re-sends the whole conversation (the main AI cost)
+  for (let step = 0; step < MAX_STEPS; step++) {
     let resp;
     try {
       resp = await ai.client.chat.completions.create({
         model: ai.model,
         messages,
         tools: TOOLS,
-        tool_choice: step < 5 ? 'auto' : 'none', // force final answer on last step
+        tool_choice: step < MAX_STEPS - 1 ? 'auto' : 'none', // force final answer on last step
         max_tokens: 180,
         temperature: 0.1,
       });

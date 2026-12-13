@@ -82,6 +82,7 @@ function serperRaw(path, body, apiKey, timeoutMs = 12000) {
       headers: { 'X-API-KEY': apiKey, 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data) },
     }, res => {
       let d = '';
+      res.setEncoding('utf8'); // decode multi-byte (Arabic) characters safely across chunks
       res.on('data', c => d += c);
       res.on('end', () => {
         try {

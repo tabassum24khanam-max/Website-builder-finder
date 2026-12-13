@@ -150,6 +150,7 @@ try { db.exec('ALTER TABLE subscriptions ADD COLUMN ai_searches_used INTEGER NOT
 try { db.exec('ALTER TABLE searches ADD COLUMN research_rounds_used INTEGER NOT NULL DEFAULT 0'); } catch (_) {}
 // Where the search was centred, so History's "Find more" can re-run the EXACT
 // spot (pin / zip / street) instead of falling back to the city centre.
+try { db.exec('ALTER TABLE leads ADD COLUMN possible_website TEXT'); } catch (_) {} // unconfirmed own-site hint (⚠️ on the card)
 try { db.exec('ALTER TABLE searches ADD COLUMN lat REAL'); } catch (_) {}
 try { db.exec('ALTER TABLE searches ADD COLUMN lng REAL'); } catch (_) {}
 try { db.exec('ALTER TABLE searches ADD COLUMN zip TEXT'); } catch (_) {}
@@ -258,14 +259,14 @@ const q = {
       instagram_posts_per_month, instagram_last_post, instagram_bio, instagram_url,
       tiktok_handle, tiktok_url,
       linkedin_company_url, linkedin_owner_name, linkedin_owner_url,
-      email, owner_email, ai_score, marketing_score, ai_reasoning, outreach_message, maps_url, lat, lng, photo_url, owner_phone
+      email, owner_email, ai_score, marketing_score, ai_reasoning, outreach_message, maps_url, lat, lng, photo_url, owner_phone, possible_website
     ) VALUES (
       @id, @search_id, @name, @category, @city, @address, @phone, @website, @website_status,
       @rating, @review_count, @instagram_handle, @instagram_followers, @instagram_posts,
       @instagram_posts_per_month, @instagram_last_post, @instagram_bio, @instagram_url,
       @tiktok_handle, @tiktok_url,
       @linkedin_company_url, @linkedin_owner_name, @linkedin_owner_url,
-      @email, @owner_email, @ai_score, @marketing_score, @ai_reasoning, @outreach_message, @maps_url, @lat, @lng, @photo_url, @owner_phone
+      @email, @owner_email, @ai_score, @marketing_score, @ai_reasoning, @outreach_message, @maps_url, @lat, @lng, @photo_url, @owner_phone, @possible_website
     )
   `),
   updateLead: db.prepare(`

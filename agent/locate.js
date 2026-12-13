@@ -88,6 +88,7 @@ function expandUrl(url, depth = 0) {
           return resolve(expandUrl(next, depth + 1));
         }
         let data = '';
+        res.setEncoding('utf8'); // decode multi-byte (Arabic) characters safely across chunks
         res.on('data', c => { data += c; if (data.length > 90000) res.destroy(); });
         res.on('end', () => resolve({ url, body: data }));
         res.on('close', () => resolve({ url, body: data }));

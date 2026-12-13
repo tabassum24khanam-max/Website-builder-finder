@@ -167,9 +167,13 @@ When finished, reply with ONLY this JSON (no prose):
   const messages = [{ role: 'user', content: prompt }];
   let model = ai.model;
 
-  for (let step = 0; step < 8; step++) {
+  // 5 steps (was 8): the agent almost always has its answer within 3-4, and
+  // every extra step re-sends the whole conversation (pages included) — the
+  // single biggest AI cost. The last step is forced to answer.
+  const MAX_STEPS = 5;
+  for (let step = 0; step < MAX_STEPS; step++) {
     let resp;
-    const callOpts = { messages, tools: TOOLS, tool_choice: step < 7 ? 'auto' : 'none', max_tokens: 350, temperature: 0.1 };
+    const callOpts = { messages, tools: TOOLS, tool_choice: step < MAX_STEPS - 1 ? 'auto' : 'none', max_tokens: 350, temperature: 0.1 };
     try {
       resp = await ai.client.chat.completions.create({ model, ...callOpts });
     } catch (e) {

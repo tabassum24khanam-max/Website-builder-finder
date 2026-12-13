@@ -204,6 +204,7 @@ function postJson(url, body, headers) {
       },
     }, res => {
       let d = '';
+      res.setEncoding('utf8'); // decode multi-byte (Arabic) characters safely across chunks
       res.on('data', c => d += c);
       res.on('end', () => {
         try {
@@ -229,6 +230,7 @@ function getJson(url) {
       method: 'GET',
     }, res => {
       let d = '';
+      res.setEncoding('utf8'); // decode multi-byte (Arabic) characters safely across chunks
       res.on('data', c => d += c);
       res.on('end', () => {
         try { resolve(JSON.parse(d)); }

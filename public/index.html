@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>LeadHunter AI v2</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -102,7 +102,7 @@
   ::-webkit-scrollbar-thumb:hover { background: var(--amber); }
 
   /* Layout */
-  #app { display: flex; height: 100vh; }
+  #app { display: flex; height: 100vh; height: 100dvh; }
 
   /* Sidebar */
   #sidebar {
@@ -203,12 +203,13 @@
     margin-left: var(--sidebar-w);
     flex: 1;
     height: 100vh;
+    height: 100dvh; /* the VISIBLE screen on phones (100vh reaches behind the browser bars) */
     overflow-y: auto;
     display: flex;
     flex-direction: column;
   }
 
-  .page { display: none; flex-direction: column; min-height: 100%; padding: 28px 32px; gap: 24px; }
+  .page { display: none; flex-direction: column; min-height: 100%; flex-shrink: 0; /* never squeezed to screen height — keeps the bottom padding reachable */ padding: 28px 32px; gap: 24px; }
   .page.active { display: flex; }
 
   .page-header {
@@ -376,6 +377,7 @@
   }
   .log-line { display: flex; gap: 8px; line-height: 1.6; word-break: break-word; }
   .log-time { color: #3d4a5c; flex-shrink: 0; }
+  .log-msg { white-space: pre-wrap; word-break: break-word; }
   .log-line.info .log-msg { color: #94a3b8; }
   .log-line.success .log-msg { color: var(--green); }
   .log-line.warn .log-msg { color: var(--amber); }
@@ -1254,6 +1256,17 @@
   /* Generic hover-lift for interactive panels (opt-in) */
   .panel-hover { transition: transform 0.18s ease, box-shadow 0.18s ease; }
   .panel-hover:hover { transform: translateY(-2px); box-shadow: var(--shadow-card); }
+
+  /* Phones: room at the bottom so the last card clears the browser bar, and the
+     leads list / live log no longer trap a swipe inside a small scroll box. */
+  @media (max-width: 900px) {
+    .page { padding-bottom: calc(110px + env(safe-area-inset-bottom)); }
+    .live-leads-grid { max-height: none; overflow: visible; }
+    .log-console { height: 170px; overscroll-behavior: auto; }
+  }
+  /* Touch screens: the embedded map only takes the gesture after a tap. */
+  .map-touch-guard { position: absolute; inset: 0; z-index: 5; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 10px; background: transparent; }
+  .map-touch-guard span { background: rgba(0,0,0,0.65); color: #fff; font-size: 12px; padding: 5px 10px; border-radius: 12px; pointer-events: none; }
 </style>
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -1725,6 +1738,7 @@
         <div class="form-group" style="margin-bottom:16px;">
           <label class="form-label">Search Area <span style="color:var(--text-muted);font-weight:400;text-transform:none;">(updates as you type — drag the map to move around)</span></label>
           <div id="picker-map" style="height:280px;border:1px solid var(--border);border-radius:var(--radius);overflow:hidden;position:relative;background:#1a1f2e;">
+            <div id="picker-touch-guard" class="map-touch-guard" style="display:none;" onclick="this.style.display='none'"><span>Tap to move the map</span></div>
             <iframe id="picker-frame" title="Search area preview" style="width:100%;height:100%;border:0;display:none;" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
             <div id="picker-canvas" style="height:100%;width:100%;display:none;"></div>
             <div id="picker-placeholder" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;color:var(--text-dim);font-size:13px;padding:20px;pointer-events:none;">🗺️ Type a City / Area above to preview it on Google Maps — then drag to move around</div>
@@ -2219,6 +2233,7 @@ function connectWS() {
     state.wsConnected = true;
     setStatus('connected', 'Connected');
     clearTimeout(state.wsReconnectTimer);
+    resyncActiveSearch(); // catch up on anything missed while disconnected
   };
 
   state.ws.onclose = (ev) => {
@@ -2351,6 +2366,13 @@ async function resolvePastedLocation() {
 
 async function startSearch(opts = {}) {
   const isResearch = !!opts.isResearch;
+  if (state.activeSearchId) {
+    await resyncActiveSearch(); // maybe it already finished and we missed it
+    if (state.activeSearchId) {
+      showToast('info', '⏳', 'A search is still running — wait for it to finish, or press Stop first.');
+      return;
+    }
+  }
   const customCat = document.getElementById('custom-category').value.trim();
   const category = customCat || state.selectedCategory;
   const location = document.getElementById('location-input').value.trim();
@@ -2419,6 +2441,7 @@ async function startSearch(opts = {}) {
       }
     }
     state.activeSearchId = search.id || search._id;
+    document.getElementById('start-btn').disabled = false; // never a silent dead button — startSearch() explains if one is running
     state.allSearches.unshift(search);
     appendLog('success', `Search started (ID: ${state.activeSearchId})`);
     updateBadge();
@@ -2477,7 +2500,42 @@ function handleSearchStarted(search) {
   showLiveLeadsPanel();
 }
 
+const finishedSearchIds = new Set();
+function alreadyFinished(searchId) {
+  if (!searchId) return false;
+  if (finishedSearchIds.has(searchId)) return true;
+  finishedSearchIds.add(searchId);
+  return false;
+}
+
+// The live connection drops whenever a phone switches apps or locks; any
+// "search finished" message sent meanwhile was lost, leaving the screen on
+// "Analyzing…" with Start greyed out forever. So whenever the connection comes
+// back, the tab becomes visible again, or every few seconds during a search,
+// ask the server for the real state and catch up (new leads + the ending).
+let resyncing = false;
+async function resyncActiveSearch() {
+  const id = state.activeSearchId;
+  if (!id || resyncing) return;
+  resyncing = true;
+  try {
+    const r = await apiFetch(`/api/searches/${id}`);
+    if (!r.ok) return;
+    const s = await r.json();
+    if (state.activeSearchId !== id) return;
+    for (const l of (s.leads || [])) {
+      if (!state.allLeads.some(x => (x.id || x._id) === l.id)) handleLeadFound({ ...l, searchId: id });
+    }
+    if (s.status === 'done') handleSearchComplete(id, (s.leads || []).length, false, false);
+    else if (s.status === 'stopped') handleSearchStopped(id, (s.leads || []).length);
+    else if (s.status === 'error') handleSearchError(id, 'the search was interrupted (it was not charged)');
+  } catch (_) { /* offline — try again next time */ } finally { resyncing = false; }
+}
+setInterval(() => { if (state.activeSearchId) resyncActiveSearch(); }, 8000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) resyncActiveSearch(); });
+
 function handleSearchComplete(searchId, total, researchMode, noNewResults) {
+  if (alreadyFinished(searchId)) return; // reconnect-resync and the live message can both report the same end
   appendLog('success', researchMode ? `Re-search complete! Found ${total} new leads.` : `Search complete! Found ${total} leads.`);
   document.getElementById('start-btn').disabled = false;
   setStatus('connected', 'Connected');
@@ -2493,6 +2551,7 @@ function handleSearchComplete(searchId, total, researchMode, noNewResults) {
 }
 
 function handleSearchError(searchId, error) {
+  if (alreadyFinished(searchId)) return; // reconnect-resync and the live message can both report the same end
   appendLog('error', `Search error: ${error}`);
   document.getElementById('start-btn').disabled = false;
   setStatus('connected', 'Connected');
@@ -2503,6 +2562,7 @@ function handleSearchError(searchId, error) {
 }
 
 function handleSearchStopped(searchId, total) {
+  if (alreadyFinished(searchId)) return; // reconnect-resync and the live message can both report the same end
   const count = total || 0;
   appendLog('warn', `Search stopped by user — ${count} lead${count !== 1 ? 's' : ''} saved before stopping.`);
   document.getElementById('start-btn').disabled = false;
@@ -2777,6 +2837,7 @@ function buildLeadCard(lead) {
   const email = lead.email || '';
   const ig = lead.instagram || lead.instagramHandle || '';
   const tt = lead.tiktok_handle || lead.tiktokHandle || '';
+  const maybeSite = /^https?:\/\//.test(lead.possible_website || lead.possibleWebsite || '') ? (lead.possible_website || lead.possibleWebsite) : '';
   const address = lead.address || '';
   const linkedin = lead.linkedin_owner_name || '';
   const reasoning = lead.ai_reasoning || '';
@@ -2803,6 +2864,7 @@ function buildLeadCard(lead) {
       ${email ? `<div class="lead-card-row">✉️ <span class="truncate">${escHtml(email)}</span></div>` : ''}
       ${ig ? `<div class="lead-card-row">📸 <span class="truncate">@${escHtml(ig.replace('@',''))}</span></div>` : ''}
       ${tt ? `<div class="lead-card-row">🎵 <span class="truncate">@${escHtml(tt.replace('@',''))}</span></div>` : ''}
+      ${maybeSite ? `<div class="lead-card-row" title="Not confirmed — check before pitching">⚠️ <a href="${escHtml(maybeSite)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" class="truncate" style="color:var(--amber);">May have a website: ${escHtml(maybeSite.replace(/^https?:\/\//, '').replace(/\/$/, ''))}</a></div>` : ''}
       <div class="lead-card-row"><a href="${googleSearchUrl(lead)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:var(--blue);text-decoration:none;">🔎 Open on Google</a></div>
     </div>
     <div class="lead-card-details">
@@ -4071,6 +4133,9 @@ function refreshEmbed() {
   const show = !!src;
   frame.style.display = show ? 'block' : 'none';
   if (placeholder) placeholder.style.display = show ? 'none' : 'flex';
+  // Touch screens: the embedded map would swallow every swipe — cover it until tapped.
+  const guard = document.getElementById('picker-touch-guard');
+  if (guard) guard.style.display = (show && (('ontouchstart' in window) || navigator.maxTouchPoints > 0)) ? 'flex' : 'none';
   if (show && frame.getAttribute('src') !== src) frame.setAttribute('src', src);
   updateOpenLink();
 }
@@ -4160,7 +4225,9 @@ function initPickerGoogle() {
   gmap = new google.maps.Map(canvas, {
     center: { lat: 24.7136, lng: 46.6753 }, zoom: pickerState.zoom,
     mapTypeControl: false, streetViewControl: false, fullscreenControl: false,
-    clickableIcons: false, gestureHandling: 'greedy',
+    // Phones: one finger scrolls the PAGE, two fingers move the map ('greedy'
+    // made every swipe over the map pan it, so the page felt stuck).
+    clickableIcons: false, gestureHandling: (('ontouchstart' in window) || navigator.maxTouchPoints > 0) ? 'cooperative' : 'greedy',
   });
   ggeocoder = new google.maps.Geocoder();
   gmap.addListener('click', e => gPlacePin(e.latLng.lat(), e.latLng.lng(), true));
