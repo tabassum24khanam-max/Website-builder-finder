@@ -113,6 +113,16 @@ get a real account silently in the background), Starter ($9/mo), and Pro
 > search" table come from it (Serper credits are read from Serper's own `credits`
 > field). **Stop** now aborts in-flight requests and ends the search in ~150 ms.
 
+> **Home area memory (Dec 2026).** `agent/memory.js` stores raw Serper answers
+> (shared by all customers; public business data only), geocoding of areas/pins
+> and the AI's query wording, so repeat searches in the same area cost ~0
+> credits. Staleness guard: when a lead is built from remembered data older than
+> `VERIFY_AFTER_DAYS` (5), one fresh lookup re-checks it just before it is shown
+> (a business that got a website since is dropped). The "🔄 Fresh results" tick-box
+> bypasses memory; every fresh answer also refreshes what is stored. Customers can
+> save a 🏠 home location (text + pin) on their account (`users.home_json`); the
+> search form opens filled with it. Owner → AI usage shows memory hits/credits saved.
+
 ## 3. CRITICAL: the database (read this before anything else)
 
 The app stores everything — every user, every subscription, every lead — in

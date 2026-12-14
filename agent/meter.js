@@ -12,15 +12,15 @@ const { AsyncLocalStorage } = require('async_hooks');
 const als = new AsyncLocalStorage();
 
 function newMeter() {
-  return { serperRequests: 0, serperCredits: 0, freeSearches: 0, aiRequests: 0, aiTokens: 0, cacheHits: 0, skippedFree: 0 };
+  return { serperRequests: 0, serperCredits: 0, freeSearches: 0, aiRequests: 0, aiTokens: 0, cacheHits: 0, skippedFree: 0, memoryHits: 0, savedCredits: 0 };
 }
 
 // mode: 'efficient' | 'thorough'
-function createContext({ searchId, mode, onChange }) {
+function createContext({ searchId, mode, onChange, fresh = false }) {
   const ac = new AbortController();
   let timer = null;
   const ctx = {
-    searchId, mode: mode === 'efficient' ? 'efficient' : 'thorough',
+    searchId, mode: mode === 'efficient' ? 'efficient' : 'thorough', fresh: !!fresh,
     meter: newMeter(), ac,
     efficient() { return this.mode === 'efficient'; },
     cancelled() { return ac.signal.aborted; },
@@ -59,9 +59,12 @@ function addAI(tokens) {
   const c = current(); if (!c) return;
   c.meter.aiRequests += 1; c.meter.aiTokens += tokens || 0; c.touch();
 }
+// A request answered from memory: 0 credits; `credits` = what it would have cost.
+function addMemoryHit(credits) { const c = current(); if (c) { c.meter.memoryHits += 1; c.meter.savedCredits += credits || 0; c.touch(); } }
+const isFresh = () => { const c = current(); return !!(c && c.fresh); };
 function addCacheHit() { const c = current(); if (c) { c.meter.cacheHits += 1; c.touch(); } }
 function addSkippedFree() { const c = current(); if (c) { c.meter.skippedFree += 1; c.touch(); } }
 const isEfficient = () => { const c = current(); return !!(c && c.mode === 'efficient'); };
 const isCancelled = () => { const c = current(); return !!(c && c.cancelled()); };
 
-module.exports = { createContext, current, runWith, addSerper, addAI, addCacheHit, addSkippedFree, isEfficient, isCancelled, costOf, newMeter };
+module.exports = { createContext, current, runWith, addSerper, addAI, addCacheHit, addMemoryHit, isFresh, addSkippedFree, isEfficient, isCancelled, costOf, newMeter };

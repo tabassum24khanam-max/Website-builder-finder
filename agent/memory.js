@@ -1,0 +1,110 @@
+// "Home area memory": remembers raw search data so repeat work costs nothing.
+//
+//  • Serper replies (map lists, business lookups) — keyed by the exact request.
+//    Shared between customers (it is public business data; nothing about the
+//    user is stored). Map positions are rounded to ~100 m so a slightly
+//    different pin at home is still "the same place".
+//  • Area data (geocoding, reverse geocoding, AI-worded query variants).
+//
+// Freshness is handled by the callers: stale memory is re-verified for the few
+// leads that will actually be shown (see processBusiness), and a fresh request
+// always overwrites what is stored, so popular areas stay current by themselves.
+//
+// Disable entirely with SERPER_MEMORY=off.
+const crypto = require('crypto');
+
+const DAY = 864e5;
+const days = (name, def) => { const n = parseFloat(process.env[name]); return (Number.isFinite(n) && n > 0 ? n : def) * DAY; };
+const ttlFor = (path) => (path === '/search' ? days('MEMORY_LOOKUP_DAYS', 30) : days('MEMORY_MAP_DAYS', 14));
+const AREA_TTL = () => days('MEMORY_AREA_DAYS', 90);
+const enabled = () => String(process.env.SERPER_MEMORY || '').toLowerCase() !== 'off';
+
+const r3 = (n) => Math.round(Number(n) * 1000) / 1000;
+// Canonical form of a request body: sorted keys, `ll: "@lat,lng,zoom"` rounded.
+function canonical(body) {
+  const out = {};
+  for (const k of Object.keys(body || {}).sort()) {
+    let v = body[k];
+    if (k === 'll' && typeof v === 'string') {
+      const m = v.match(/^@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?),(.+)$/);
+      if (m) v = `@${r3(m[1])},${r3(m[2])},${m[3]}`;
+    }
+    if (typeof v === 'string') v = v.trim().toLowerCase().replace(/\s+/g, ' ');
+    out[k] = v;
+  }
+  return out;
+}
+const keyFor = (path, body) => crypto.createHash('sha1').update(path + '\n' + JSON.stringify(canonical(body))).digest('hex');
+
+const db = () => require('../db').db;
+
+// → { data, ageMs, credits } | null
+function getSerper(path, body) {
+  if (!enabled()) return null;
+  try {
+    const r = db().prepare('SELECT data, fetched_at, credits FROM serper_cache WHERE cache_key = ?').get(keyFor(path, body));
+    if (!r) return null;
+    const ageMs = Date.now() - r.fetched_at;
+    if (ageMs > ttlFor(path)) return null;
+    db().prepare('UPDATE serper_cache SET hits = hits + 1 WHERE cache_key = ?').run(keyFor(path, body));
+    return { data: JSON.parse(r.data), ageMs, credits: r.credits || 1 };
+  } catch (_) { return null; }
+}
+
+// Only successful, non-empty answers are remembered (an empty/failed answer may
+// be a blip — never freeze it in).
+function putSerper(path, body, data, credits) {
+  if (!enabled() || !data) return;
+  const useful = path === '/search' ? ((data.organic || []).length || data.knowledgeGraph) : (data.places || []).length;
+  if (!useful || data._free) return;
+  try {
+    const clean = { ...data }; delete clean._free; delete clean._ageMs;
+    db().prepare(`INSERT INTO serper_cache (cache_key, path, data, fetched_at, credits, hits) VALUES (?, ?, ?, ?, ?, 0)
+      ON CONFLICT(cache_key) DO UPDATE SET data = excluded.data, fetched_at = excluded.fetched_at, credits = excluded.credits`)
+      .run(keyFor(path, body), path, JSON.stringify(clean), Date.now(), credits || 1);
+  } catch (_) {}
+}
+
+// ── Area memory (geocoding, query wording) ──────────────────────────────────
+const areaKey = (parts) => crypto.createHash('sha1').update(parts.map(p => String(p == null ? '' : p).trim().toLowerCase().replace(/\s+/g, ' ')).join('|')).digest('hex');
+
+// Run fn() unless a recent answer is remembered; remembers what fn returns.
+async function remember(parts, fn, { fresh = false, ttlMs = null } = {}) {
+  if (!enabled()) return fn();
+  const key = areaKey(parts);
+  const meter = require('./meter');
+  const ctx = meter.current();
+  const bypass = fresh || (ctx && ctx.fresh);
+  if (!bypass) {
+    try {
+      const r = db().prepare('SELECT data, fetched_at FROM area_cache WHERE cache_key = ?').get(key);
+      if (r && Date.now() - r.fetched_at <= (ttlMs || AREA_TTL())) { meter.addMemoryHit(0); return JSON.parse(r.data); }
+    } catch (_) {}
+  }
+  const val = await fn();
+  if (val !== null && val !== undefined) {
+    try { db().prepare('INSERT INTO area_cache (cache_key, data, fetched_at) VALUES (?, ?, ?) ON CONFLICT(cache_key) DO UPDATE SET data = excluded.data, fetched_at = excluded.fetched_at').run(key, JSON.stringify(val), Date.now()); } catch (_) {}
+  }
+  return val;
+}
+
+// Housekeeping: drop expired rows, keep the tables bounded.
+function purge() {
+  try {
+    const d = db();
+    d.prepare("DELETE FROM serper_cache WHERE (path = '/search' AND fetched_at < ?) OR (path != '/search' AND fetched_at < ?)").run(Date.now() - ttlFor('/search'), Date.now() - ttlFor('/maps'));
+    d.prepare('DELETE FROM area_cache WHERE fetched_at < ?').run(Date.now() - AREA_TTL());
+    const n = d.prepare('SELECT COUNT(*) AS n FROM serper_cache').get().n;
+    if (n > 150000) d.prepare('DELETE FROM serper_cache WHERE cache_key IN (SELECT cache_key FROM serper_cache ORDER BY fetched_at ASC LIMIT ?)').run(n - 120000);
+  } catch (_) {}
+}
+
+function stats() {
+  try {
+    const s = db().prepare('SELECT COUNT(*) AS entries, COALESCE(SUM(hits), 0) AS hits, COALESCE(SUM(hits * credits), 0) AS saved FROM serper_cache').get();
+    const a = db().prepare('SELECT COUNT(*) AS n FROM area_cache').get();
+    return { entries: s.entries, hits: s.hits, creditsSaved: Math.round(s.saved), areaEntries: a.n };
+  } catch (_) { return { entries: 0, hits: 0, creditsSaved: 0, areaEntries: 0 }; }
+}
+
+module.exports = { getSerper, putSerper, remember, purge, stats, keyFor, canonical, enabled };

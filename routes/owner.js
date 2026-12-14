@@ -329,6 +329,8 @@ router.get('/audit', requireOwner, (req, res) => res.json(q.listAdminActions.all
 // What is spending the AI (DeepSeek/OpenAI) budget — counted inside the app
 // itself, so no Railway logs or paid Railway token are needed.
 // Efficient vs Thorough: what an average search costs in each style (last 30 days).
+router.get('/memory-stats', requireOwner, (req, res) => res.json(require('../agent/memory').stats()));
+
 router.get('/mode-stats', requireOwner, (req, res) => {
   const { modeStats } = require('../db');
   const { costOf } = require('../agent/meter');

@@ -1700,6 +1700,11 @@
                 <button class="gps-btn" onclick="useCurrentLocation()" title="Use my current location">📍</button>
               </div>
               <div class="location-suggestions" id="location-suggestions"></div>
+              <div id="home-row" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;">
+                <button type="button" class="btn btn-ghost btn-xs" id="home-use-btn" style="display:none;" onclick="applyHome()" title="Fill in your saved home location">🏠 Use my home</button>
+                <button type="button" class="btn btn-ghost btn-xs" onclick="saveHome()" title="Remember this location (and pin) so it's filled in next time">💾 Save as my home</button>
+              </div>
+              <div id="home-status" style="font-size:11.5px;color:var(--text-dim);margin-top:4px;"></div>
             </div>
           </div>
         </div>
@@ -1821,6 +1826,13 @@
           <label id="skip-seen-label" style="display:flex;align-items:flex-start;gap:8px;padding:10px 12px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);cursor:pointer;font-size:13px;" title="Remembers every business your past searches already looked at in this area, so this scan shows you different ones.">
             <input type="checkbox" id="skip-seen" checked style="accent-color:var(--amber);width:16px;height:16px;cursor:pointer;margin-top:2px;">
             <span>🔁 <strong>Find new ones only</strong> — skip businesses I've already found in this area<br><span id="skip-seen-hint" style="color:var(--text-dim);font-size:12px;">Scan the same place again and get different businesses each time.</span></span>
+          </label>
+        </div>
+
+        <div class="form-group" style="margin-bottom:16px;">
+          <label style="display:flex;align-items:flex-start;gap:8px;padding:10px 12px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);cursor:pointer;font-size:13px;" title="Normally repeat searches reuse what was already looked up (free). Tick this to look everything up again.">
+            <input type="checkbox" id="fresh-results" style="accent-color:var(--amber);width:16px;height:16px;cursor:pointer;margin-top:2px;">
+            <span>🔄 <strong>Fresh results</strong> — ignore saved lookups<br><span style="color:var(--text-dim);font-size:12px;">Repeat searches normally reuse saved answers (free and instant). Tick for brand-new lookups — costs more.</span></span>
           </label>
         </div>
 
@@ -2424,6 +2436,7 @@ async function startSearch(opts = {}) {
     exclude_names: isResearch ? Array.from(state.researchExcludeNames) : [],
     skip_seen: !!(document.getElementById('skip-seen') && document.getElementById('skip-seen').checked),
     mode: searchMode,
+    fresh: !!(document.getElementById('fresh-results') && document.getElementById('fresh-results').checked),
   };
 
   document.getElementById('start-btn').disabled = true;
@@ -3832,16 +3845,24 @@ function loadOwnerAIUsage() {
   }).catch(e => { el.textContent = 'Could not load AI usage: ' + e.message; });
 }
 
+function loadOwnerMemory() {
+  apiFetch('/api/owner/memory-stats').then(r => r.json()).then(m => {
+    const box = document.getElementById('owner-memory'); if (!box) return;
+    box.innerHTML = `🧠 Memory: <strong>${m.entries.toLocaleString()}</strong> saved lookups · answered <strong>${m.hits.toLocaleString()}</strong> requests for free · saved ≈ <strong>${m.creditsSaved.toLocaleString()}</strong> Serper credits · ${m.areaEntries.toLocaleString()} areas remembered`;
+  }).catch(() => {});
+}
+
 // Efficient vs Thorough: average cost of a finished search in each style (30 days).
 function loadOwnerModeStats() {
   const el = document.getElementById('owner-mode-stats'); if (!el) return;
   apiFetch('/api/owner/mode-stats').then(r => r.json()).then(rows => {
-    if (!Array.isArray(rows) || !rows.length) { el.innerHTML = '<div style="font-size:12px;">Run a few searches in each style to compare them here.</div>'; return; }
+    if (!Array.isArray(rows) || !rows.length) { el.innerHTML = '<div id="owner-memory" style="font-size:12.5px;margin:6px 0;"></div><div style="font-size:12px;">Run a few searches in each style to compare them here.</div>'; loadOwnerMemory(); return; }
     const label = { efficient: '⚡ Efficient', thorough: '🔍 Thorough' };
-    el.innerHTML = `<div style="font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.4px;margin:6px 0;">Average per search (30 days)</div>
+    el.innerHTML = `<div id="owner-memory" style="font-size:12.5px;margin:6px 0 10px;"></div><div style="font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.4px;margin:6px 0;">Average per search (30 days)</div>
       <div class="table-wrap"><table><thead><tr><th>Style</th><th>Searches</th><th>Serper credits</th><th>AI requests</th><th>Leads</th><th>Credits / lead</th><th>≈ $</th></tr></thead><tbody>
       ${rows.map(r => `<tr><td>${label[r.mode] || escHtml(r.mode)}</td><td>${r.searches}</td><td>${r.avgCredits}</td><td>${r.avgAiRequests}</td><td>${r.avgLeads}</td><td>${r.creditsPerLead ?? '–'}</td><td>$${r.avgUsd.toFixed(3)}</td></tr>`).join('')}
       </tbody></table></div>`;
+    loadOwnerMemory();
   }).catch(() => {});
 }
 
@@ -4579,11 +4600,44 @@ function setSearchMode(m) {
 document.addEventListener('DOMContentLoaded', () => setSearchMode(searchMode));
 setSearchMode(searchMode);
 
+// ── Saved home location ──────────────────────────────────────────────────────
+let myHome = null;
+function renderHomeUi() {
+  const b = document.getElementById('home-use-btn');
+  if (b) b.style.display = myHome ? '' : 'none';
+}
+function applyHome(onlyIfEmpty) {
+  if (!myHome) return;
+  if (onlyIfEmpty && ((document.getElementById('location-input') || {}).value || '').trim()) return;
+  const r = { ...myHome, label: myHome.label || [myHome.neighborhood, myHome.city].filter(Boolean).join(', ') };
+  if (typeof r.lat === 'number' && typeof r.lng === 'number') applyResolvedLocation(r);
+  else {
+    const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
+    set('location-input', r.city); set('street-input', r.neighborhood); set('zip-input', r.zip); set('country-input', r.country);
+    ['location-input'].forEach(id => document.getElementById(id).dispatchEvent(new Event('input')));
+  }
+  const st = document.getElementById('home-status'); if (st && !onlyIfEmpty) st.textContent = '🏠 Home location filled in.';
+}
+async function saveHome() {
+  const val = (id) => ((document.getElementById(id) || {}).value || '').trim();
+  const body = { city: val('location-input'), neighborhood: val('street-input'), zip: val('zip-input'), country: val('country-input'), lat: pickerState.lat, lng: pickerState.lng,
+    label: [val('street-input'), val('location-input')].filter(Boolean).join(', ') };
+  const st = document.getElementById('home-status');
+  try {
+    const r = await apiFetch('/api/auth/home', { method: 'PUT', body: JSON.stringify(body) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || 'Could not save.');
+    myHome = d.home; renderHomeUi();
+    if (st) st.innerHTML = '✅ Saved as your home — it will be filled in next time' + (typeof d.home.lat === 'number' ? ' (with its map pin).' : '.');
+  } catch (e) { if (st) st.textContent = '⚠️ ' + e.message; }
+}
+
 // ── Live cost of the running search ──────────────────────────────────────────
 function fmtCost(c) {
   if (!c) return '';
   const parts = [`🔎 Serper: <strong>${(c.serperCredits || 0).toLocaleString()}</strong> credits (${c.serperRequests || 0} requests${c.freeSearches ? ', +' + c.freeSearches + ' free' : ''})`];
   parts.push(`🤖 AI: <strong>${c.aiRequests || 0}</strong> request${c.aiRequests === 1 ? '' : 's'} (${(c.aiTokens || 0).toLocaleString()} tokens)`);
+  if (c.memoryHits) parts.push(`🧠 from memory: <strong>${c.memoryHits}</strong> (saved ≈ ${Math.round(c.savedCredits || 0)} credits)`);
   if (c.cacheHits) parts.push(`♻️ reused: <strong>${c.cacheHits}</strong>`);
   if (c.skippedFree) parts.push(`⏭️ skipped free: <strong>${c.skippedFree}</strong>`);
   parts.push(`≈ <strong>$${(c.usd || 0).toFixed(3)}</strong>`);
@@ -4754,6 +4808,7 @@ async function checkAuth() {
     const res = await fetch('/api/auth/me');
     const data = await res.json();
     if (!data.user) { showLanding(); return null; }
+    myHome = data.home || null; renderHomeUi();
     enterApp(data.user, data.subscription);
     return data.user;
   } catch (e) {
@@ -5292,7 +5347,7 @@ async function submitContactForm(e) {
 async function init() {
   setStatus('disconnected', 'Connecting…');
   connectWS();
-  initPickerMap();
+  Promise.resolve(initPickerMap()).then(() => applyHome(true)).catch(() => {}); // open the form already filled with the saved home
 
   // Load existing searches and leads from API
   try {

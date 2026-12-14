@@ -68,7 +68,7 @@ function waitForStop(shouldStop, intervalMs = 200) {
 async function runSearch(searchConfig, broadcast) {
   const meter = require('./meter');
   const mode = searchConfig.mode === 'efficient' ? 'efficient' : 'thorough';
-  const ctx = meter.createContext({ searchId: searchConfig.id, mode, onChange: (cost) => broadcast({ type: 'search_cost', searchId: searchConfig.id, cost }) });
+  const ctx = meter.createContext({ searchId: searchConfig.id, mode, fresh: !!searchConfig.fresh, onChange: (cost) => broadcast({ type: 'search_cost', searchId: searchConfig.id, cost }) });
   try {
     return await meter.runWith(ctx, () => runSearchInner(searchConfig, broadcast, ctx));
   } finally {
@@ -278,6 +278,7 @@ async function processBusiness(biz, { location, country, no_website_only, aiMode
   let tiktok = { handle: null, url: null };
   let possibleWebsite = null;
   let cachedEmail = null;
+  let cacheAgeMs = 0;
   let fromCache = false;
   let learned = false;                       // did we actually look this business up (so it is worth caching)?
   const hasSite = () => ({ skip: true, reason: `already has a website (${biz.website})` });
@@ -309,6 +310,7 @@ async function processBusiness(biz, { location, country, no_website_only, aiMode
       if (c.tiktok) biz.tiktokHint = c.tiktok;
       possibleWebsite = c.possibleWebsite || null;
       cachedEmail = c.email || null;
+      cacheAgeMs = c._ageMs || 0;
       if (no_website_only && biz.website) return hasSite();
     }
   }
@@ -410,6 +412,28 @@ async function processBusiness(biz, { location, country, no_website_only, aiMode
   const email = ig.emailFromBio || cachedEmail || null;
   if (!(phone || email || ig.handle || tiktok.handle || biz.website)) {
     return { skip: true, reason: 'no contact info found' };
+  }
+
+  // 6b — FRESHNESS GUARD. Memory makes repeat searches nearly free, but what it
+  // remembers can be days old (a business may have launched a website since).
+  // Only the few businesses about to be SHOWN as leads are re-checked, with one
+  // fresh lookup each — instead of paying again for every candidate.
+  const memAge = Math.max(biz._memAgeMs || 0, cacheAgeMs || 0);
+  const VERIFY_MS = (parseFloat(process.env.VERIFY_AFTER_DAYS) > 0 ? parseFloat(process.env.VERIFY_AFTER_DAYS) : 5) * 864e5;
+  if (!meter.isFresh() && memAge > VERIFY_MS && no_website_only && !biz.website && !biz.fromPlaces) {
+    log(`🔄 Re-checking before showing (saved answer is ${Math.round(memAge / 864e5)} days old)…`);
+    const probe = { name: biz.name, category: biz.category, website: null, phone: null };
+    await withTimeout(enrichBusiness(probe, location, country, () => {}, { fresh: true }), 20000, probe);
+    let site = probe.enrichFailed ? null : probe.website;
+    if (!site && !probe.enrichFailed && (probe._results || []).length) {
+      const own = await withTimeout(findOwnSite(biz.name, probe._results, () => {}), 15000, { confirmed: null });
+      site = own.confirmed || null;
+    }
+    if (site) {
+      biz.website = site; learned = true; fromCache = false; saveCache();
+      return { skip: true, reason: `already has a website (${site}) — found on re-check` };
+    }
+    if (!probe.enrichFailed) { learned = true; fromCache = false; saveCache(); } // still none: refresh the saved answer too
   }
 
   // 7 — simple, free score: no website + reachable = hottest lead.

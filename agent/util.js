@@ -102,7 +102,7 @@ function serperRaw(path, body, apiKey, timeoutMs = 12000, signal = null) {
   });
 }
 
-async function serper(path, body, apiKey, timeoutMs = 12000) {
+async function serper(path, body, apiKey, timeoutMs = 12000, opts = {}) {
   // Try every healthy account in the pool (SERPER_API_KEY, SERPER_API_KEY_2, ...)
   // before degrading — see serper-pool.js. Falls back to just `apiKey` alone
   // when no pool is configured, so single-key setups behave exactly as before.
@@ -111,6 +111,13 @@ async function serper(path, body, apiKey, timeoutMs = 12000) {
   const ctx = meter.current();
   // A stopped search must not start any new (paid) request.
   if (ctx && ctx.cancelled()) throw new Error('cancelled');
+  // Memory: the same request answered before (any customer) costs nothing.
+  const memory = require('./memory');
+  const bypass = !!(opts.fresh || (ctx && ctx.fresh));
+  if (!bypass) {
+    const hit = memory.getSerper(path, body);
+    if (hit) { meter.addMemoryHit(hit.credits); return { ...hit.data, _ageMs: hit.ageMs }; }
+  }
   // When keys are configured, only HEALTHY ones are tried — if every one is
   // benched (out of credit), skip Serper entirely and use the free fallback
   // instead of hammering dead keys. A benched key is retried after 30 minutes.
@@ -124,6 +131,7 @@ async function serper(path, body, apiKey, timeoutMs = 12000) {
       // Count what Serper itself reports it charged (falls back to an estimate).
       const reported = out && typeof out.credits === 'number' ? out.credits : ((path === '/search' && (body.num || 10) > 10) ? 2 : 1);
       meter.addSerper(reported, false);
+      memory.putSerper(path, body, out, reported); // a fresh answer also refreshes what is remembered
       return out;
     } catch (e) {
       if (e && e.message === 'cancelled') { if (e.sent) meter.addSerper(1, false); throw e; } // not the key's fault; a request already sent is counted as charged

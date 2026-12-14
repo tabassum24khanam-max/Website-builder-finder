@@ -217,6 +217,7 @@ function costOfSearch(s) {
   return require('./agent/meter').costOf({
     serperRequests: s.serper_requests || 0, serperCredits: s.serper_credits || 0, freeSearches: s.free_searches || 0,
     aiRequests: s.ai_requests || 0, aiTokens: s.ai_tokens || 0, cacheHits: s.cache_hits || 0, skippedFree: s.skipped_free || 0,
+    memoryHits: s.memory_hits || 0, savedCredits: s.saved_credits || 0,
   });
 }
 
@@ -290,6 +291,7 @@ app.post('/api/searches', requireAuth, searchLimiter, (req, res) => {
   const { radius_km, radius, limit_count, count, lat, lng, no_website_only = true, ai_mode = false, exclude_names, skip_seen = false } = raw;
   // Search style: 'efficient' (cheaper: fewer lookups, reuse recent results) or 'thorough' (everything, the original behaviour).
   const mode = raw.mode === 'efficient' ? 'efficient' : 'thorough';
+  const fresh = raw.fresh === true; // "Fresh results": ignore remembered answers (costs more)
   const effectiveRadius = parseInt(radius_km || radius) || 5;
   const effectiveCount = parseInt(limit_count || count) || 6;
 
@@ -378,6 +380,7 @@ app.post('/api/searches', requireAuth, searchLimiter, (req, res) => {
   search.no_website_only = !!no_website_only;
   search.aiMode = aiModeAllowed;
   search.mode = mode;
+  search.fresh = fresh;
   search.excludeNames = Array.isArray(exclude_names) ? exclude_names.filter(n => typeof n === 'string' && n.trim()).slice(0, 500) : [];
 
   // "Find more": also skip every business this user's past searches (any day,

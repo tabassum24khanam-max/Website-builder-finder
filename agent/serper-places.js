@@ -57,6 +57,10 @@ async function generateQueryVariants(category, areaText, country, log) {
   const ai = getAI('fast', { timeoutMs: 15000, maxRetries: 1, feature: 'query-variants' });
   if (!ai) return base;
 
+  // The AI words the queries a little differently each time, which would defeat
+  // the request memory below it — so the wording itself is remembered per
+  // category + area (and the AI request is saved too).
+  const remembered = await require('./memory').remember(['qv', category, areaText, country], async () => {
   try {
     const prompt = `Generate 3 short Google Maps search queries to find "${category}" businesses in "${areaText}"${country ? `, ${country}` : ''}.
 
@@ -83,12 +87,15 @@ Example for cafes in Ibn Khaldun, Riyadh, Saudi Arabia:
       const variants = JSON.parse(match[0]);
       if (Array.isArray(variants) && variants.length) {
         log(`🧠 AI search variants: ${variants.slice(0, 3).join(' | ')}`);
-        return [...variants.slice(0, 3), ...base].filter((v, i, a) => v && a.indexOf(v) === i);
+        return variants.slice(0, 3);
       }
     }
   } catch (e) {
-    log(`⚠️  AI query generation failed (${e.message}) — using defaults`, 'warn');
+    if (e.message !== 'cancelled') log(`⚠️  AI query generation failed (${e.message}) — using defaults`, 'warn');
   }
+  return null;
+  }, { ttlMs: 30 * 864e5 });
+  if (remembered && remembered.length) return [...remembered, ...base].filter((v, i, a) => v && a.indexOf(v) === i);
   return base;
 }
 
@@ -135,7 +142,7 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
     // the queries target the actual area around the pin.
     if (!resolvedArea) {
       const { reverseGeocode } = require('./osm');
-      const rev = await withTimeout(reverseGeocode(+lat, +lng), 7000, null);
+      const rev = await withTimeout(require('./memory').remember(['rev', Math.round(+lat * 1000), Math.round(+lng * 1000)], () => reverseGeocode(+lat, +lng)), 7000, null);
       if (rev) {
         resolvedArea = rev.neighborhood || '';
         if (!city) city = rev.city || city;
@@ -143,7 +150,7 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
       }
     }
   } else {
-    const geo = await withTimeout(geocodeBest({ neighborhood, city, zip, country }), 8000, null);
+    const geo = await withTimeout(require('./memory').remember(['geo', neighborhood, city, zip, country], () => geocodeBest({ neighborhood, city, zip, country })), 8000, null);
     if (geo) {
       center = { lat: geo.lat, lng: geo.lng }; precision = geo.precision;
       const a = geo.address || {};
@@ -469,7 +476,7 @@ function arabicTitleMatch(name, title, link) {
 
 const IG_RESERVED = new Set(['p', 'reel', 'reels', 'tv', 'stories', 'explore', 'accounts', 'about', 'help', 'legal', 'press', 'api', 'blog', 'developers', 'privacy', 'safety', 'support', 'directory', 'challenge', 'popular', 'web', 'emails', 'session']);
 
-async function enrichBusiness(business, location, country, log) {
+async function enrichBusiness(business, location, country, log, opts = {}) {
   // Works keyless — serper('/search') degrades to the free DDG/Bing engine.
   const apiKey = process.env.SERPER_API_KEY;
 
@@ -483,7 +490,8 @@ async function enrichBusiness(business, location, country, log) {
 
   let data;
   try {
-    data = await serper('/search', { q: query, gl: getCountryCode(country), hl: 'en', num: 9 }, apiKey, 10000);
+    data = await serper('/search', { q: query, gl: getCountryCode(country), hl: 'en', num: 9 }, apiKey, 10000, { fresh: !!opts.fresh });
+    business._memAgeMs = data._ageMs || 0; // >0 = answered from memory (how old it is)
   } catch (e) {
     log(`⚠️  Enrichment search failed for ${business.name}: ${e.message}`, 'warn');
     business.enrichFailed = true; // the pipeline must NOT treat "couldn't check" as "no website"

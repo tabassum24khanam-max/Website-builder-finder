@@ -3,7 +3,7 @@ const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const { v4: uuid } = require('uuid');
 const { q } = require('../db');
-const { provisionGuest, isGuestEmail, isOwnerEmail } = require('../middleware/auth');
+const { provisionGuest, isGuestEmail, isOwnerEmail, requireAuth: requireAuthLocal } = require('../middleware/auth');
 const { rateLimit } = require('../lib/rate-limit');
 const { sendMail, escapeHtml } = require('../lib/mailer');
 const { appBaseUrl } = require('../lib/app-url');
@@ -193,12 +193,30 @@ router.post('/reset', resetLimiter, async (req, res) => {
   res.json({ success: true });
 });
 
+// ── Saved home location (so a customer doesn't retype it on every search) ───
+function parseHome(user) { try { return user && user.home_json ? JSON.parse(user.home_json) : null; } catch (_) { return null; } }
+const clip = (v, n) => (typeof v === 'string' || typeof v === 'number') ? String(v).trim().slice(0, n) : '';
+router.get('/home', requireAuthLocal, (req, res) => res.json({ home: parseHome(req.user) }));
+router.put('/home', requireAuthLocal, (req, res) => {
+  const b = req.body || {};
+  const home = { city: clip(b.city, 200), neighborhood: clip(b.neighborhood, 200), zip: clip(b.zip, 20), country: clip(b.country, 100), label: clip(b.label, 200) };
+  const lat = parseFloat(b.lat), lng = parseFloat(b.lng);
+  if (Number.isFinite(lat) && Number.isFinite(lng) && Math.abs(lat) <= 90 && Math.abs(lng) <= 180) { home.lat = lat; home.lng = lng; }
+  if (!home.city && !home.zip && !home.neighborhood && home.lat === undefined) return res.status(400).json({ error: 'Enter a location (or drop a pin) first.' });
+  require('../db').db.prepare('UPDATE users SET home_json = ? WHERE id = ?').run(JSON.stringify(home), req.user.id);
+  res.json({ success: true, home });
+});
+router.delete('/home', requireAuthLocal, (req, res) => {
+  require('../db').db.prepare('UPDATE users SET home_json = NULL WHERE id = ?').run(req.user.id);
+  res.json({ success: true });
+});
+
 router.get('/me', (req, res) => {
   const userId = req.session && req.session.userId;
   const user = userId && q.getUserById.get(userId);
   if (!user) return res.json({ user: null });
   const subscription = q.getSubscriptionByUserId.get(user.id);
-  res.json({ user: publicUser(user), subscription });
+  res.json({ user: publicUser(user), subscription, home: parseHome(user) });
 });
 
 module.exports = router;

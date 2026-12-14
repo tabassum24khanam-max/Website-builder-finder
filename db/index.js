@@ -69,6 +69,23 @@ db.exec(`
   -- What the app already learned about a business (public web data: website,
   -- phone, Instagram/TikTok). Efficient searches reuse it for 30 days instead
   -- of paying for the same lookups again.
+  -- Raw Serper replies, shared by all customers (public business data only).
+  CREATE TABLE IF NOT EXISTS serper_cache (
+    cache_key  TEXT PRIMARY KEY,
+    path       TEXT NOT NULL,
+    data       TEXT NOT NULL,
+    fetched_at INTEGER NOT NULL,
+    credits    REAL NOT NULL DEFAULT 1,
+    hits       INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX IF NOT EXISTS idx_serper_cache_at ON serper_cache(fetched_at);
+  -- Geocoding / reverse geocoding / AI-worded query variants per area.
+  CREATE TABLE IF NOT EXISTS area_cache (
+    cache_key  TEXT PRIMARY KEY,
+    data       TEXT NOT NULL,
+    fetched_at INTEGER NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS business_cache (
     cache_key  TEXT PRIMARY KEY,
     data       TEXT NOT NULL,
@@ -161,7 +178,8 @@ try { db.exec('ALTER TABLE searches ADD COLUMN research_rounds_used INTEGER NOT 
 // spot (pin / zip / street) instead of falling back to the city centre.
 try { db.exec('ALTER TABLE leads ADD COLUMN possible_website TEXT'); } catch (_) {} // unconfirmed own-site hint (⚠️ on the card)
 // Search style + what the search actually cost (so Efficient vs Thorough can be compared).
-for (const col of ["mode TEXT", "serper_credits REAL NOT NULL DEFAULT 0", "serper_requests INTEGER NOT NULL DEFAULT 0", "free_searches INTEGER NOT NULL DEFAULT 0",
+try { db.exec('ALTER TABLE users ADD COLUMN home_json TEXT'); } catch (_) {} // the customer's saved home location
+for (const col of ["memory_hits INTEGER NOT NULL DEFAULT 0", "saved_credits REAL NOT NULL DEFAULT 0", "mode TEXT", "serper_credits REAL NOT NULL DEFAULT 0", "serper_requests INTEGER NOT NULL DEFAULT 0", "free_searches INTEGER NOT NULL DEFAULT 0",
   "ai_requests INTEGER NOT NULL DEFAULT 0", "ai_tokens INTEGER NOT NULL DEFAULT 0", "cache_hits INTEGER NOT NULL DEFAULT 0", "skipped_free INTEGER NOT NULL DEFAULT 0"]) {
   try { db.exec('ALTER TABLE searches ADD COLUMN ' + col); } catch (_) {}
 }
@@ -344,7 +362,8 @@ const q = {
   setSearchMode: db.prepare('UPDATE searches SET mode = @mode WHERE id = @id'),
   saveSearchMeter: db.prepare(`
     UPDATE searches SET serper_credits = @serperCredits, serper_requests = @serperRequests, free_searches = @freeSearches,
-      ai_requests = @aiRequests, ai_tokens = @aiTokens, cache_hits = @cacheHits, skipped_free = @skippedFree WHERE id = @id
+      ai_requests = @aiRequests, ai_tokens = @aiTokens, cache_hits = @cacheHits, skipped_free = @skippedFree,
+      memory_hits = @memoryHits, saved_credits = @savedCredits WHERE id = @id
   `),
   insertSeen: db.prepare(`
     INSERT INTO seen_businesses (user_id, category_key, city_key, name_key, name, lat, lng, had_website)
@@ -458,7 +477,7 @@ function getBusinessCache(name, location, country) {
   try {
     const r = db.prepare('SELECT data, fetched_at FROM business_cache WHERE cache_key = ?').get(cacheKeyFor(name, location, country));
     if (!r || Date.now() - r.fetched_at > CACHE_MS) return null;
-    return JSON.parse(r.data);
+    return { ...JSON.parse(r.data), _ageMs: Date.now() - r.fetched_at };
   } catch (_) { return null; }
 }
 function putBusinessCache(name, location, country, data) {
@@ -468,6 +487,8 @@ function putBusinessCache(name, location, country, data) {
   } catch (_) {}
 }
 try { db.prepare('DELETE FROM business_cache WHERE fetched_at < ?').run(Date.now() - CACHE_MS); } catch (_) {}
+// After this module has finished loading (memory.js reads the exports of this file).
+setImmediate(() => { try { require('../agent/memory').purge(); setInterval(() => require('../agent/memory').purge(), 6 * 3600 * 1000).unref(); } catch (_) {} });
 
 // Average cost per search style over the last 30 days (owner comparison table).
 function modeStats() {
