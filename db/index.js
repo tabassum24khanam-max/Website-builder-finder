@@ -66,6 +66,15 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS idx_ai_usage_at ON ai_usage(at);
 
+  -- What the app already learned about a business (public web data: website,
+  -- phone, Instagram/TikTok). Efficient searches reuse it for 30 days instead
+  -- of paying for the same lookups again.
+  CREATE TABLE IF NOT EXISTS business_cache (
+    cache_key  TEXT PRIMARY KEY,
+    data       TEXT NOT NULL,
+    fetched_at INTEGER NOT NULL
+  );
+
   CREATE TABLE IF NOT EXISTS sessions (
     sid     TEXT PRIMARY KEY,
     data    TEXT NOT NULL,
@@ -151,6 +160,11 @@ try { db.exec('ALTER TABLE searches ADD COLUMN research_rounds_used INTEGER NOT 
 // Where the search was centred, so History's "Find more" can re-run the EXACT
 // spot (pin / zip / street) instead of falling back to the city centre.
 try { db.exec('ALTER TABLE leads ADD COLUMN possible_website TEXT'); } catch (_) {} // unconfirmed own-site hint (⚠️ on the card)
+// Search style + what the search actually cost (so Efficient vs Thorough can be compared).
+for (const col of ["mode TEXT", "serper_credits REAL NOT NULL DEFAULT 0", "serper_requests INTEGER NOT NULL DEFAULT 0", "free_searches INTEGER NOT NULL DEFAULT 0",
+  "ai_requests INTEGER NOT NULL DEFAULT 0", "ai_tokens INTEGER NOT NULL DEFAULT 0", "cache_hits INTEGER NOT NULL DEFAULT 0", "skipped_free INTEGER NOT NULL DEFAULT 0"]) {
+  try { db.exec('ALTER TABLE searches ADD COLUMN ' + col); } catch (_) {}
+}
 try { db.exec('ALTER TABLE searches ADD COLUMN lat REAL'); } catch (_) {}
 try { db.exec('ALTER TABLE searches ADD COLUMN lng REAL'); } catch (_) {}
 try { db.exec('ALTER TABLE searches ADD COLUMN zip TEXT'); } catch (_) {}
@@ -327,6 +341,11 @@ const q = {
   getContactById: db.prepare('SELECT * FROM contacts WHERE id = ?'),
   markContactReplied: db.prepare('UPDATE contacts SET replied_at = CURRENT_TIMESTAMP, reply_text = @reply_text WHERE id = @id'),
 
+  setSearchMode: db.prepare('UPDATE searches SET mode = @mode WHERE id = @id'),
+  saveSearchMeter: db.prepare(`
+    UPDATE searches SET serper_credits = @serperCredits, serper_requests = @serperRequests, free_searches = @freeSearches,
+      ai_requests = @aiRequests, ai_tokens = @aiTokens, cache_hits = @cacheHits, skipped_free = @skippedFree WHERE id = @id
+  `),
   insertSeen: db.prepare(`
     INSERT INTO seen_businesses (user_id, category_key, city_key, name_key, name, lat, lng, had_website)
     VALUES (@user_id, @category_key, @city_key, @name_key, @name, @lat, @lng, @had_website)
@@ -432,6 +451,31 @@ function rememberBusiness(userId, category, cityLabel, biz, hadWebsite = false) 
   } catch (_) { /* memory is best-effort; never break a search over it */ }
 }
 
+// ── Business cache (Efficient searches reuse recent lookups) ─────────────────
+const CACHE_MS = (parseInt(process.env.CACHE_DAYS, 10) > 0 ? parseInt(process.env.CACHE_DAYS, 10) : 30) * 864e5;
+const cacheKeyFor = (name, location, country) => `${nameKey(name)}|${areaKey(location)}|${areaKey(country)}`;
+function getBusinessCache(name, location, country) {
+  try {
+    const r = db.prepare('SELECT data, fetched_at FROM business_cache WHERE cache_key = ?').get(cacheKeyFor(name, location, country));
+    if (!r || Date.now() - r.fetched_at > CACHE_MS) return null;
+    return JSON.parse(r.data);
+  } catch (_) { return null; }
+}
+function putBusinessCache(name, location, country, data) {
+  try {
+    db.prepare('INSERT INTO business_cache (cache_key, data, fetched_at) VALUES (?, ?, ?) ON CONFLICT(cache_key) DO UPDATE SET data = excluded.data, fetched_at = excluded.fetched_at')
+      .run(cacheKeyFor(name, location, country), JSON.stringify(data), Date.now());
+  } catch (_) {}
+}
+try { db.prepare('DELETE FROM business_cache WHERE fetched_at < ?').run(Date.now() - CACHE_MS); } catch (_) {}
+
+// Average cost per search style over the last 30 days (owner comparison table).
+function modeStats() {
+  return db.prepare(`SELECT COALESCE(mode, 'thorough') AS mode, COUNT(*) AS searches, AVG(serper_credits) AS avg_credits, AVG(ai_requests) AS avg_ai_requests,
+      AVG(ai_tokens) AS avg_ai_tokens, AVG(leads_found) AS avg_leads, SUM(serper_credits) AS total_credits, SUM(leads_found) AS total_leads, AVG(cache_hits) AS avg_cache_hits
+    FROM searches WHERE status = 'done' AND created_at >= datetime('now', '-30 days') GROUP BY COALESCE(mode, 'thorough')`).all();
+}
+
 // Every business name already seen for this user + category + area.
 function previouslySeenNames(userId, category, cityLabel, { noWebsiteOnly = true } = {}) {
   const c = areaKey(category), a = areaKey(cityLabel);
@@ -485,4 +529,4 @@ function aiTokensSince(sinceMs) {
 // Keep 90 days of history.
 try { db.prepare('DELETE FROM ai_usage WHERE at < ?').run(Date.now() - 90 * 864e5); } catch (_) {}
 
-module.exports = { db, q, dataDir, deleteUserCompletely, logAdminAction, sweepStaleSearches, recordAIUsage, aiUsageSince, aiUsageByHour, aiTokensSince, rememberBusiness, previouslySeenNames, nameKey };
+module.exports = { db, q, dataDir, deleteUserCompletely, logAdminAction, sweepStaleSearches, getBusinessCache, putBusinessCache, modeStats, recordAIUsage, aiUsageSince, aiUsageByHour, aiTokensSince, rememberBusiness, previouslySeenNames, nameKey };

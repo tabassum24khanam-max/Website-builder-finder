@@ -50,6 +50,8 @@ async function generateQueryVariants(category, areaText, country, log) {
   const { searchPhrases } = require('./categories');
   const phrases = searchPhrases(category, { country, areaText });
   const base = [`${category} in ${areaText}`, ...phrases.slice(1).map(p => `${p} ${areaText}`), `${category} near ${areaText}`];
+  // Efficient mode: no AI-written query variants, just the first two phrasings.
+  if (require('./meter').isEfficient()) return base.slice(0, 2);
 
   const { getAI } = require('./ai-client');
   const ai = getAI('fast', { timeoutMs: 15000, maxRetries: 1, feature: 'query-variants' });
@@ -202,7 +204,10 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
   // ── Fetch: each query × up to 4 pages, dedup, collect with distance ─────────
   const seen = new Map();
   const candidates = [];
-  const hardCap = Math.min(limit * 3, limit > 20 ? 150 : 60); // over-fetch; enrichment will drop some
+  const EFF = require('./meter').isEfficient();
+  // Efficient: fewer candidates (every candidate later costs a lookup) and at most 2 pages per query.
+  const hardCap = EFF ? Math.min(limit * 2, limit > 20 ? 80 : 40) : Math.min(limit * 3, limit > 20 ? 150 : 60); // over-fetch; enrichment will drop some
+  const MAX_PAGES = EFF ? 2 : 4;
 
   // Shared collector: dedup, chain/map-label filters, candidate shape. The
   // locality filter is applied ONCE at the end against a centre we trust — so
@@ -292,7 +297,9 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
     // English pans keep their original order (17z, 16z p1, 16z p2); in Arabic
     // markets the Arabic pan is slotted in second so it still runs when the
     // pans fill the quota.
-    const pans = [['17z', 1, term], ...(arTerm ? [['16z', 1, arTerm]] : []), ['16z', 1, term], ['16z', 2, term]];
+    const pans = EFF
+      ? [['17z', 1, term], ['16z', 1, arTerm || term]]   // Efficient: 2 pans
+      : [['17z', 1, term], ...(arTerm ? [['16z', 1, arTerm]] : []), ['16z', 1, term], ['16z', 2, term]];
     for (const [zoom, page, q] of pans) {
       if (candidates.length >= hardCap) break;
       try {
@@ -333,7 +340,7 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
   const breadthFirst = searchPhrases(category, { country, areaText }).length > 1;
   if (breadthFirst) {
     const alive = new Set(queries);
-    for (let page = 1; page <= 4 && alive.size; page++) {
+    for (let page = 1; page <= MAX_PAGES && alive.size; page++) {
       for (const q of queries) {
         if (candidates.length >= hardCap) break;
         if (!alive.has(q)) continue;
@@ -344,7 +351,7 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
   } else {
     for (const q of queries) {
       if (candidates.length >= hardCap) break;
-      for (let page = 1; page <= 4; page++) {
+      for (let page = 1; page <= MAX_PAGES; page++) {
         if (candidates.length >= hardCap) break;
         if ((await fetchPage(q, page)) === 'stop') break;
       }

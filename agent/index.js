@@ -17,9 +17,10 @@ const { findInstagram } = require('./instagram');
 const { findPhone: phoneAgentFind } = require('./phone-agent');
 const { aiEnrich } = require('./ai-enrich');
 const { findOwnSite } = require('./own-site');
-const { findTikTok } = require('./tiktok');
+const { aiExtractContact } = require('./ai-extract');
+const { findTikTok, tiktokFromResults } = require('./tiktok');
 const { withTimeout, delay, getCountryCode, isTollFreeNumber, normalizeForMatch } = require('./util');
-const { q, rememberBusiness, nameKey } = require('../db');
+const { q, rememberBusiness, nameKey, getBusinessCache, putBusinessCache } = require('../db');
 const { v4: uuid } = require('uuid');
 
 const DELAY = parseInt(process.env.SCRAPE_DELAY_MS || '300', 10);
@@ -28,9 +29,16 @@ const BUSINESS_BUDGET_MS = 180000; // per-business hard cap — generous so the 
 // a lookup; with a healthy Serper key steps return in 1-3s and this is never hit
 
 const activeSearches = new Map();
+// Returns true if the search was running in THIS process.
+// Flipping `stopped` ends the search loop within ~150 ms; cancelling the
+// context also aborts every Serper/AI request already in flight and refuses to
+// start new ones — so nothing keeps spending credits after Stop.
 function stopSearch(searchId) {
   const s = activeSearches.get(searchId);
-  if (s) s.stopped = true;
+  if (!s) return false;
+  s.stopped = true;
+  if (s.ctx) s.ctx.cancel();
+  return true;
 }
 
 // Resolves the moment shouldStop() flips true. Raced against discover() so
@@ -55,20 +63,38 @@ function waitForStop(shouldStop, intervalMs = 200) {
   return promise;
 }
 
+// Wraps the search in its context (meter + cancel switch + style) and saves
+// what it cost when it ends, however it ends.
 async function runSearch(searchConfig, broadcast) {
+  const meter = require('./meter');
+  const mode = searchConfig.mode === 'efficient' ? 'efficient' : 'thorough';
+  const ctx = meter.createContext({ searchId: searchConfig.id, mode, onChange: (cost) => broadcast({ type: 'search_cost', searchId: searchConfig.id, cost }) });
+  try {
+    return await meter.runWith(ctx, () => runSearchInner(searchConfig, broadcast, ctx));
+  } finally {
+    ctx.flush();
+    try { q.saveSearchMeter.run({ id: searchConfig.id, ...ctx.meter }); } catch (_) {}
+  }
+}
+
+async function runSearchInner(searchConfig, broadcast, ctx) {
   const { id: searchId, user_id: userId, category, location, country, radius_km, limit_count, lat, lng, no_website_only, neighborhood, zip, city, aiMode, excludeNames } = searchConfig;
   const cityLabel = city || location; // display/enrichment city
   const targetCount = limit_count || 20;
   const isResearch = Array.isArray(excludeNames) && excludeNames.length > 0;
 
-  const state = { stopped: false };
+  const state = { stopped: false, finished: false, ctx };
   activeSearches.set(searchId, state);
   const shouldStop = () => state.stopped;
-  const log = (msg, level = 'info') => broadcast({ type: 'agent_log', searchId, level, message: msg });
+  // Workers still winding down after Stop / after the target was reached must
+  // not log, save or broadcast anything any more.
+  const halted = () => state.stopped || state.finished;
+  const log = (msg, level = 'info') => { if (!state.finished || level === 'error') broadcast({ type: 'agent_log', searchId, level, message: msg }); };
 
   const markStopped = (leadsFound) => {
+    state.finished = true;
     q.updateSearchStatus.run({ id: searchId, status: 'stopped', leads_found: leadsFound });
-    log('■ Search stopped by user.', 'warn');
+    broadcast({ type: 'agent_log', searchId, level: 'warn', message: '■ Search stopped by user.' });
     broadcast({ type: 'search_stopped', searchId, total: leadsFound });
   };
 
@@ -108,10 +134,10 @@ async function runSearch(searchConfig, broadcast) {
     // log stays readable instead of interleaving three businesses.
     const CONCURRENCY = Math.max(1, Math.min(5, parseInt(process.env.SEARCH_CONCURRENCY, 10) || 3));
     let next = 0;
-    let stopped = false;
+    const finishRun = () => { state.finished = true; ctx.cancel(); }; // target reached: cut off the other workers' in-flight requests
     const worker = async () => {
       for (;;) {
-        if (shouldStop()) { stopped = true; return; }
+        if (halted()) return;
         if (leadsFound >= targetCount) return;
         const biz = businesses[next++];
         if (!biz) return;
@@ -119,10 +145,17 @@ async function runSearch(searchConfig, broadcast) {
         log(`\n🔎 Analyzing: ${biz.name}`, 'info');
         broadcast({ type: 'agent_step', searchId, step: 'analyzing', businessName: biz.name });
         const lines = [];
-        const bizLog = (msg, level = 'info') => lines.push([msg, level]);
+        const bizLog = (msg, level = 'info') => { if (!halted()) lines.push([msg, level]); };
 
         // Overall hard cap per business — if anything drags, we move on.
-        const lead = await withTimeout(processBusiness(biz, { location: cityLabel, country, category, no_website_only, aiMode }, bizLog, shouldStop), aiMode ? 150000 : BUSINESS_BUDGET_MS, null);
+        let lead = null;
+        try {
+          lead = await withTimeout(processBusiness(biz, { location: cityLabel, country, category, no_website_only, aiMode }, bizLog, halted), aiMode ? 150000 : BUSINESS_BUDGET_MS, null);
+        } catch (e) {
+          if (halted()) return;
+          log(`⚠️  ${biz.name}: ${e.message}`, 'warn');
+        }
+        if (halted()) return; // stopped / finished while this business was in flight → discard everything
         if (lines.length) log(`— ${biz.name} —\n` + lines.map(([m]) => m.trim()).filter(Boolean).join('\n'), 'info');
 
         if (!lead) { log(`⏭️  Skipped ${biz.name} (timed out or no data)`, 'warn'); continue; }
@@ -139,15 +172,21 @@ async function runSearch(searchConfig, broadcast) {
         leadsFound++;
         log(`🏆 Score ${lead.aiScore}/10 — ${lead.name} saved`, lead.aiScore >= 7 ? 'success' : 'info');
         broadcast({ type: 'lead_found', searchId, lead: { id: leadId, ...lead, city: cityLabel, searchId } });
-        if (leadsFound >= targetCount) { log(`🎯 Reached target of ${targetCount} leads.`, 'success'); return; }
+        if (leadsFound >= targetCount) { log(`🎯 Reached target of ${targetCount} leads.`, 'success'); finishRun(); return; }
         await delay(DELAY);
       }
     };
-    await Promise.all(Array.from({ length: CONCURRENCY }, worker));
-    if (stopped || shouldStop()) { markStopped(leadsFound); return; }
+    // Race the workers against Stop: pressing Stop ends the search within
+    // ~150 ms even while businesses are mid-lookup (their requests are aborted
+    // and their results discarded) — it no longer waits for them to finish.
+    const stopWatcher2 = waitForStop(shouldStop, 150);
+    try { await Promise.race([Promise.all(Array.from({ length: CONCURRENCY }, worker)), stopWatcher2]); }
+    finally { stopWatcher2.cancel(); }
+    if (shouldStop()) { markStopped(leadsFound); return; }
+    state.finished = true;
 
     q.updateSearchStatus.run({ id: searchId, status: 'done', leads_found: leadsFound });
-    log(`\n✅ Search complete — ${leadsFound} leads saved`, 'success');
+    broadcast({ type: 'agent_log', searchId, level: 'success', message: `\n✅ Search complete — ${leadsFound} leads saved` });
     broadcast({ type: 'search_complete', searchId, total: leadsFound, researchMode: isResearch });
   } catch (err) {
     log(`❌ Fatal error: ${err.message}`, 'error');
@@ -233,76 +272,120 @@ async function discover({ category, city, neighborhood, zip, country, lat, lng, 
 // paid email lookups. Costs ~1-2 Serper calls/business + the phone fallback
 // only when a number is still missing.
 async function processBusiness(biz, { location, country, no_website_only, aiMode }, log, shouldStop) {
+  const meter = require('./meter');
+  const efficient = meter.isEfficient();
   let ig = { handle: null, followers: null, posts: null, postsPerMonth: null, lastPost: null, bio: null, phoneFromBio: null, emailFromBio: null, url: null };
   let tiktok = { handle: null, url: null };
   let possibleWebsite = null;
+  let cachedEmail = null;
+  let fromCache = false;
+  let learned = false;                       // did we actually look this business up (so it is worth caching)?
   const hasSite = () => ({ skip: true, reason: `already has a website (${biz.website})` });
+  const saveCache = () => {
+    if (!learned || fromCache || shouldStop() || biz.enrichFailed) return;
+    putBusinessCache(biz.name, location, country, {
+      website: biz.website || null, phone: biz.phone || null,
+      ig: ig.handle ? { handle: ig.handle, url: ig.url, followers: ig.followers, bio: ig.bio } : null,
+      tiktok: tiktok.handle || null, possibleWebsite, email: ig.emailFromBio || null,
+    });
+  };
 
-  // Order matters for speed and AI cost: the CHEAP checks come first (1-2
-  // search credits, no AI), so a business that turns out to have a website is
-  // dropped in seconds — AI research used to run first and spend up to 90 s and
-  // 8 AI requests on businesses that were then skipped for having a site.
+  // Order matters for speed and cost: the CHEAP checks come first, so a business
+  // that turns out to have a website is dropped before any AI or extra search.
 
-  // 1 — enrich (Places-discovered businesses already have authoritative data).
-  if (!biz.fromPlaces) {
+  // 0 — Google Maps already shows a website for it: with the "only businesses
+  //     without a website" filter that settles it for FREE (no credit, no AI).
+  if (no_website_only && biz.website) { meter.addSkippedFree(); return hasSite(); }
+
+  // 0b — Efficient mode reuses what we learned in the last 30 days (0 credits).
+  if (efficient) {
+    const c = getBusinessCache(biz.name, location, country);
+    if (c) {
+      fromCache = true; meter.addCacheHit();
+      log('♻️ Reused recent lookup (0 credits)');
+      if (c.website) biz.website = c.website;
+      if (c.phone && !biz.phone) biz.phone = c.phone;
+      if (c.ig && c.ig.handle) biz.instagramHint = c.ig;
+      if (c.tiktok) biz.tiktokHint = c.tiktok;
+      possibleWebsite = c.possibleWebsite || null;
+      cachedEmail = c.email || null;
+      if (no_website_only && biz.website) return hasSite();
+    }
+  }
+
+  // 1 — enrich: ONE search (website, phone, Instagram hint, results kept for later steps).
+  if (!fromCache && !biz.fromPlaces) {
     await withTimeout(enrichBusiness(biz, location, country, log), 30000, biz);
     // Search service down / out of credit: we could not actually check this
     // business, so say so instead of saving it as a confident "no website".
     if (biz.enrichFailed) return { skip: true, transient: true, reason: 'could not check it right now (search service unavailable) — will be retried next scan' };
-  }
+    learned = true;
+  } else if (!fromCache) learned = true;
   if (shouldStop()) return null;
-  if (no_website_only && biz.website) return hasSite();
+  if (no_website_only && biz.website) { saveCache(); return hasSite(); }
 
-  // 1b — backfill: a second name+city query catches a website/phone the first missed.
-  if (!biz.fromPlaces && (!biz.website || !biz.phone)) {
+  // 1b — backfill: a second name+city query. Thorough only.
+  if (!efficient && !fromCache && !biz.fromPlaces && (!biz.website || !biz.phone)) {
     await withTimeout(backfillWebsitePhone(biz, location, country, log), 25000, biz);
   }
   if (shouldStop()) return null;
-  if (no_website_only && biz.website) return hasSite();
+  if (no_website_only && biz.website) { saveCache(); return hasSite(); }
 
   // 1c — an own website Google Maps doesn't show (e.g. found through the
-  // business's email address on a directory). Directory/map listings don't count.
-  if (!biz.website && (biz._results || []).length) {
+  // business's email address on a directory). Free HTTP checks, no credits.
+  if (!fromCache && !biz.website && (biz._results || []).length) {
     const own = await withTimeout(findOwnSite(biz.name, biz._results, log), 20000, { confirmed: null, possible: null });
     if (own.confirmed) {
       biz.website = own.confirmed;
-      if (no_website_only) return hasSite();
+      if (no_website_only) { saveCache(); return hasSite(); }
     } else possibleWebsite = own.possible;
   }
   if (shouldStop()) return null;
 
-  // 2 — Instagram (the bio is where small businesses keep their phone).
+  // 2 — Instagram. Efficient: only what the lookup already revealed (no extra searches).
   ig = await withTimeout(
-    findInstagram({ name: biz.name, city: location, country, websiteUrl: biz.website, hint: biz.instagramHint }, log),
+    findInstagram({ name: biz.name, city: location, country, websiteUrl: biz.website, hint: biz.instagramHint, noSearch: efficient }, log),
     30000, ig);
   if (ig.handle) log(`📸 @${ig.handle} — ${ig.followers?.toLocaleString() || '?'} followers`);
   if (!biz.phone && ig.phoneFromBio) biz.phone = ig.phoneFromBio;
   if (shouldStop()) return null;
 
-  // 2a — TikTok handle (a quick targeted search, strictly name-verified).
-  tiktok = await withTimeout(findTikTok({ name: biz.name, city: location, country, hint: biz.tiktokHint }, log), 25000, tiktok);
+  // 2a — TikTok. Efficient: read the same lookup results (0 extra requests).
+  if (efficient) {
+    const h = biz.tiktokHint ? { handle: String(biz.tiktokHint).replace(/^@/, '') } : tiktokFromResults(biz._results || [], biz.name, log);
+    if (h && h.handle) tiktok = { handle: h.handle, url: `https://www.tiktok.com/@${h.handle}` };
+  } else {
+    tiktok = await withTimeout(findTikTok({ name: biz.name, city: location, country, hint: biz.tiktokHint }, log), 25000, tiktok);
+  }
   if (shouldStop()) return null;
 
-  // 3 — AI only to fill what is still missing.
+  // 3 — phone.
   const isTollFree = biz.phone && isTollFreeNumber(biz.phone, getCountryCode(country));
   const needPhone = !biz.phone || isTollFree;
-  // AI research only when there is still no direct phone — the contact that
-  // matters most. Instagram/TikTok are already searched above without AI;
-  // running the AI agent just for a missing Instagram made every contractor
-  // (most have none) cost minutes and many AI requests.
-  if (aiMode && needPhone) {
+  if (efficient) {
+    // ONE small AI request that reads the results already fetched (AI ticked only);
+    // without AI: nothing more is spent. Cached misses are not retried.
+    if (aiMode && needPhone && !fromCache && (biz._results || []).length) {
+      log('🧾 AI reading the lookup results for a phone…');
+      const x = await withTimeout(aiExtractContact({ name: biz.name, city: location, country, results: biz._results }, log), 25000, null);
+      if (x) {
+        if (x.phone && !biz.phoneFromMaps) { biz.phone = x.phone; log(`📞 ${x.phone}`); }
+        if (x.instagram && !ig.handle) { ig.handle = x.instagram; ig.url = `https://www.instagram.com/${x.instagram}/`; log(`📸 @${x.instagram}`); }
+      }
+    }
+  } else if (aiMode && needPhone) {
+    // Thorough + AI: the multi-step research agent, only for a missing phone.
     log('🤖 AI deep research for the missing phone…');
     const r = await withTimeout(
       aiEnrich({ name: biz.name, city: location, country, website: biz.website, instagramHandle: ig.handle || biz.instagramHint?.handle }, log),
       45000, null);
     if (r) {
-      // Never overwrite a number taken straight off the Google Maps panel.
       if (r.phone && (needPhone && !biz.phoneFromMaps)) { biz.phone = r.phone; log(`📞 ${r.phone}`); }
       if (r.website && !biz.website) biz.website = r.website;
       if (r.instagram && !ig.handle) { ig.handle = r.instagram; ig.url = `https://www.instagram.com/${r.instagram}/`; log(`📸 @${ig.handle}`); }
       if (r.tiktok && !tiktok.handle) { tiktok = { handle: r.tiktok, url: `https://www.tiktok.com/@${r.tiktok}` }; log(`🎵 @${r.tiktok}`); }
     }
-    if (no_website_only && biz.website) return hasSite();
+    if (no_website_only && biz.website) { saveCache(); return hasSite(); }
   } else if (!aiMode && needPhone) {
     log('📞 Looking for a direct number…');
     const found = await withTimeout(
@@ -311,6 +394,7 @@ async function processBusiness(biz, { location, country, no_website_only, aiMode
     if (found) { biz.phone = found; log(`📞 Found: ${found}`); }
   }
   if (shouldStop()) return null;
+  saveCache();
 
   const phone = biz.phone || ig.phoneFromBio || null;
 
@@ -323,7 +407,7 @@ async function processBusiness(biz, { location, country, no_website_only, aiMode
   }
 
   // 5 — email straight from the IG bio (free); 6 — must be reachable somehow.
-  const email = ig.emailFromBio || null;
+  const email = ig.emailFromBio || cachedEmail || null;
   if (!(phone || email || ig.handle || tiktok.handle || biz.website)) {
     return { skip: true, reason: 'no contact info found' };
   }

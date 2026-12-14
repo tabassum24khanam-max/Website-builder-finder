@@ -54,10 +54,17 @@ function instrument(client, provider, feature) {
   return {
     chat: { completions: { create: async (args, opts) => {
       let resp;
+      const meter = require('./meter');
+      const ctx = meter.current();
+      // A stopped search must not start any new (paid) AI request, and an
+      // in-flight one is aborted the moment Stop is pressed.
+      if (ctx && ctx.cancelled()) throw new Error('cancelled');
       try {
-        resp = await client.chat.completions.create(args, opts);
+        resp = await client.chat.completions.create(args, ctx ? { ...(opts || {}), signal: ctx.ac.signal } : opts);
       } catch (e) {
-        record(feature, provider, args && args.model, null, false);
+        // Aborted mid-flight (Stop / target reached): it was sent, so it is counted
+        // as a request even though its tokens are unknown.
+        if (ctx && ctx.cancelled()) { try { meter.addAI(0); } catch (_) {} } else record(feature, provider, args && args.model, null, false);
         throw e;
       }
       record(feature, provider, (resp && resp.model) || (args && args.model), resp && resp.usage, true);
@@ -70,6 +77,7 @@ function record(feature, provider, model, usage, ok) {
   try {
     const { recordAIUsage } = require('../db');
     recordAIUsage({ feature, provider, model, promptTokens: usage ? usage.prompt_tokens : 0, completionTokens: usage ? usage.completion_tokens : 0, ok });
+    if (ok) require('./meter').addAI(usage ? (usage.prompt_tokens || 0) + (usage.completion_tokens || 0) : 0);
     require('./ai-alert').check();
   } catch (_) { /* tracking must never break a search */ }
 }

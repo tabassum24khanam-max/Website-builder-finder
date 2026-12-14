@@ -30,8 +30,13 @@ async function findTikTokOnce(q, name, country, apiKey, log) {
     q, gl: getCountryCode(country), hl: 'en', num: 10,
   }, apiKey, 9000).catch(() => null);
   if (!data) return null;
+  return tiktokFromResults(data.organic || [], name, log);
+}
 
-  for (const r of (data.organic || [])) {
+// Picks THIS business's TikTok handle out of already-fetched search results
+// (no request). Used directly by Efficient mode on the single lookup it makes.
+function tiktokFromResults(organic, name, log) {
+  for (const r of (organic || [])) {
     const snippet = `${r.title || ''} ${r.snippet || ''}`;
     const um = (r.link || '').match(/tiktok\.com\/@([A-Za-z0-9._]{2,30})/i);
     let handle = (um && !TT_RESERVED.has(um[1].toLowerCase())) ? um[1] : null;
@@ -47,4 +52,4 @@ async function findTikTokOnce(q, name, country, apiKey, log) {
   return null; // miss → caller tries the next query phrasing
 }
 
-module.exports = { findTikTok };
+module.exports = { findTikTok, tiktokFromResults };

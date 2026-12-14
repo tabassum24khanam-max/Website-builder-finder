@@ -212,15 +212,23 @@ app.get('/api/resolve-location', requireAuth, locateLimiter, async (req, res) =>
 
 // ─── Searches ────────────────────────────────────────────────────────────────
 
+// What a search cost, from its saved columns (see agent/meter.js for the live one).
+function costOfSearch(s) {
+  return require('./agent/meter').costOf({
+    serperRequests: s.serper_requests || 0, serperCredits: s.serper_credits || 0, freeSearches: s.free_searches || 0,
+    aiRequests: s.ai_requests || 0, aiTokens: s.ai_tokens || 0, cacheHits: s.cache_hits || 0, skippedFree: s.skipped_free || 0,
+  });
+}
+
 app.get('/api/searches', requireAuth, (req, res) => {
-  res.json(q.listSearchesByUser.all(req.user.id));
+  res.json(q.listSearchesByUser.all(req.user.id).map(s => ({ ...s, cost: costOfSearch(s) })));
 });
 
 app.get('/api/searches/:id', requireAuth, (req, res) => {
   const search = q.getSearch.get(req.params.id);
   if (!search || search.user_id !== req.user.id) return res.status(404).json({ error: 'Not found' });
   const leads = q.getLeadsBySearch.all(req.params.id);
-  res.json({ ...search, leads });
+  res.json({ ...search, cost: costOfSearch(search), leads });
 });
 
 app.delete('/api/searches/:id', requireAuth, (req, res) => {
@@ -280,6 +288,8 @@ app.post('/api/searches', requireAuth, searchLimiter, (req, res) => {
   const zip = str(raw.zip, 20);
   const street = str(raw.street, 200);
   const { radius_km, radius, limit_count, count, lat, lng, no_website_only = true, ai_mode = false, exclude_names, skip_seen = false } = raw;
+  // Search style: 'efficient' (cheaper: fewer lookups, reuse recent results) or 'thorough' (everything, the original behaviour).
+  const mode = raw.mode === 'efficient' ? 'efficient' : 'thorough';
   const effectiveRadius = parseInt(radius_km || radius) || 5;
   const effectiveCount = parseInt(limit_count || count) || 6;
 
@@ -359,6 +369,7 @@ app.post('/api/searches', requireAuth, searchLimiter, (req, res) => {
   });
   q.incrementSearchUsage.run(req.user.id);
   if (aiModeAllowed && !isOwnerUser) q.incrementAIUsage.run(req.user.id);
+  q.setSearchMode.run({ id: searchId, mode });
   const search = q.getSearch.get(searchId);
 
   // Attach extra fields the agent needs but aren't in the DB schema
@@ -366,6 +377,7 @@ app.post('/api/searches', requireAuth, searchLimiter, (req, res) => {
   search.lng = parseFloat(lng) || null;
   search.no_website_only = !!no_website_only;
   search.aiMode = aiModeAllowed;
+  search.mode = mode;
   search.excludeNames = Array.isArray(exclude_names) ? exclude_names.filter(n => typeof n === 'string' && n.trim()).slice(0, 500) : [];
 
   // "Find more": also skip every business this user's past searches (any day,
@@ -414,8 +426,14 @@ app.post('/api/searches', requireAuth, searchLimiter, (req, res) => {
 app.post('/api/searches/:id/stop', requireAuth, (req, res) => {
   const search = q.getSearch.get(req.params.id);
   if (!search || search.user_id !== req.user.id) return res.status(404).json({ error: 'Not found' });
-  stopSearch(req.params.id);
-  res.json({ success: true });
+  const wasRunning = stopSearch(req.params.id); // flips the flag AND aborts in-flight Serper/AI requests
+  // Marked 'running' in the database but not running in this process (e.g. the
+  // server restarted): there is nothing to wait for — end it now.
+  if (!wasRunning && search.status === 'running') {
+    q.updateSearchStatus.run({ id: search.id, status: 'stopped', leads_found: q.getLeadsBySearch.all(search.id).length });
+    broadcast({ type: 'search_stopped', searchId: search.id, total: q.getLeadsBySearch.all(search.id).length }, req.user.id);
+  }
+  res.json({ success: true, status: q.getSearch.get(search.id).status });
 });
 
 // ─── Leads ───────────────────────────────────────────────────────────────────

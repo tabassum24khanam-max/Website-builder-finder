@@ -106,6 +106,7 @@ const TOOLS = [
         count: { type: 'number', description: 'How many leads to save (3–50). Default 10.' },
         no_website_only: { type: 'boolean', description: 'Only keep businesses with no real website (default true).' },
         exclude_names: { type: 'array', items: { type: 'string' }, description: 'Extra business names to skip.' },
+        mode: { type: 'string', enum: ['efficient', 'thorough'], description: "'efficient' = cheaper (fewer lookups, reuses recent results); 'thorough' (default) = everything." },
         skip_seen: { type: 'boolean', description: 'Skip businesses already found in earlier searches of this category and place, so repeat scans show NEW ones (default true).' },
       },
       required: ['category', 'location'],
@@ -187,7 +188,7 @@ const handlers = {
     for (const n of (Array.isArray(a.exclude_names) ? a.exclude_names : [])) excl.set(String(n).toLowerCase(), n);
     if (a.skip_seen !== false) for (const n of previouslySeenNames(o.user.id, category, city, { noWebsiteOnly: a.no_website_only !== false })) excl.set(String(n).toLowerCase(), n);
     Object.assign(search, {
-      lat, lng, no_website_only: a.no_website_only !== false, aiMode: false,
+      lat, lng, no_website_only: a.no_website_only !== false, aiMode: false, mode: a.mode === 'efficient' ? 'efficient' : 'thorough',
       excludeNames: [...excl.values()].slice(0, 1000),
       neighborhood: null, city, zip: /^\d{4,6}$/.test(location) ? location : null,
     });

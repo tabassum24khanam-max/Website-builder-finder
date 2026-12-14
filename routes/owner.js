@@ -328,6 +328,20 @@ router.get('/audit', requireOwner, (req, res) => res.json(q.listAdminActions.all
 
 // What is spending the AI (DeepSeek/OpenAI) budget — counted inside the app
 // itself, so no Railway logs or paid Railway token are needed.
+// Efficient vs Thorough: what an average search costs in each style (last 30 days).
+router.get('/mode-stats', requireOwner, (req, res) => {
+  const { modeStats } = require('../db');
+  const { costOf } = require('../agent/meter');
+  res.json(modeStats().map(r => ({
+    mode: r.mode, searches: r.searches,
+    avgCredits: Math.round((r.avg_credits || 0) * 10) / 10, avgAiRequests: Math.round((r.avg_ai_requests || 0) * 10) / 10,
+    avgAiTokens: Math.round(r.avg_ai_tokens || 0), avgLeads: Math.round((r.avg_leads || 0) * 10) / 10,
+    avgCacheHits: Math.round((r.avg_cache_hits || 0) * 10) / 10,
+    creditsPerLead: r.total_leads ? Math.round((r.total_credits / r.total_leads) * 10) / 10 : null,
+    avgUsd: costOf({ serperCredits: r.avg_credits || 0, aiTokens: r.avg_ai_tokens || 0 }).usd,
+  })));
+});
+
 router.get('/ai-usage', requireOwner, (req, res) => {
   const { aiUsageSince, aiUsageByHour, aiTokensSince } = require('../db');
   const now = Date.now();

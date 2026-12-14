@@ -245,6 +245,12 @@
   .search-layout { display: flex; flex-direction: column; gap: 20px; }
 
   /* Category chips */
+  .mode-btn { display:flex; flex-direction:column; gap:2px; text-align:left; padding:10px 12px; background:var(--surface2); border:1px solid var(--border); border-radius:var(--radius); color:var(--text); cursor:pointer; font-family:inherit; }
+  .mode-btn .mode-title { font-weight:600; font-size:13px; }
+  .mode-btn .mode-sub { font-size:11.5px; color:var(--text-dim); }
+  .mode-btn.selected { border-color:var(--amber); background:var(--amber-glow); }
+  .cost-line { font-size:12.5px; color:var(--text-dim); margin-top:8px; padding:8px 10px; background:var(--surface2); border:1px solid var(--border); border-radius:var(--radius); }
+  .cost-line strong { color:var(--text); }
   .chip-group-title { font-size: 11px; font-weight: 600; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.4px; margin: 10px 0 6px; }
   .chip-group-title:first-child { margin-top: 2px; }
   .chip-grid {
@@ -1800,6 +1806,18 @@
         </div>
 
         <div class="form-group" style="margin-bottom:16px;">
+          <label class="form-label">Search style</label>
+          <div id="mode-picker" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <button type="button" class="mode-btn" data-mode="efficient" onclick="setSearchMode('efficient')">
+              <span class="mode-title">⚡ Efficient</span><span class="mode-sub">Cheaper · 1 lookup per business · reuses recent results</span>
+            </button>
+            <button type="button" class="mode-btn" data-mode="thorough" onclick="setSearchMode('thorough')">
+              <span class="mode-title">🔍 Thorough</span><span class="mode-sub">Most detail · extra Instagram / TikTok / phone searches</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="form-group" style="margin-bottom:16px;">
           <label id="skip-seen-label" style="display:flex;align-items:flex-start;gap:8px;padding:10px 12px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);cursor:pointer;font-size:13px;" title="Remembers every business your past searches already looked at in this area, so this scan shows you different ones.">
             <input type="checkbox" id="skip-seen" checked style="accent-color:var(--amber);width:16px;height:16px;cursor:pointer;margin-top:2px;">
             <span>🔁 <strong>Find new ones only</strong> — skip businesses I've already found in this area<br><span id="skip-seen-hint" style="color:var(--text-dim);font-size:12px;">Scan the same place again and get different businesses each time.</span></span>
@@ -1823,6 +1841,7 @@
             <div class="status-spinner"></div>
             <span id="status-bar-text">Initializing agent…</span>
           </div>
+          <div class="cost-line" id="cost-line" style="display:none;"></div>
         </div>
       </div>
 
@@ -2278,6 +2297,9 @@ function handleWsEvent(data) {
     case 'lead_updated':
       handleLeadUpdated(data.lead);
       break;
+    case 'search_cost':
+      if (data.searchId === state.activeSearchId) showCost(data.cost, searchMode === 'efficient' ? '⚡ Efficient' : '🔍 Thorough');
+      break;
     case 'search_started':
       handleSearchStarted(data.search);
       break;
@@ -2401,9 +2423,11 @@ async function startSearch(opts = {}) {
     ai_mode: aiMode,
     exclude_names: isResearch ? Array.from(state.researchExcludeNames) : [],
     skip_seen: !!(document.getElementById('skip-seen') && document.getElementById('skip-seen').checked),
+    mode: searchMode,
   };
 
   document.getElementById('start-btn').disabled = true;
+  { const sb = document.getElementById('stop-btn'); if (sb) { sb.disabled = false; sb.textContent = '■ Stop Search'; } const cl = document.getElementById('cost-line'); if (cl) cl.style.display = 'none'; }
   userScrolledDuringSearch = false; // give the completion auto-scroll a fresh chance on every run
   if (!isResearch) {
     clearLog();
@@ -2478,12 +2502,23 @@ function researchThisArea(bumpRadius) {
 }
 
 async function stopSearch() {
-  if (!state.activeSearchId) return;
+  const id = state.activeSearchId;
+  if (!id) return;
+  const btn = document.getElementById('stop-btn');
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ Stopping…'; }
+  updateStatusBar('Stopping…', true);
+  appendLog('warn', 'Stop requested — cancelling work in progress…');
   try {
-    await apiFetch(`/api/searches/${state.activeSearchId}/stop`, { method: 'POST' });
-    appendLog('warn', 'Stop requested…');
+    const r = await apiFetch(`/api/searches/${id}/stop`, { method: 'POST' });
+    const body = await r.json().catch(() => ({}));
+    // The server ends the search within a fraction of a second; if the live
+    // message is lost, catch up right away instead of spinning forever.
+    if (body && body.status && body.status !== 'running') resyncActiveSearch();
+    else setTimeout(resyncActiveSearch, 1200);
+    setTimeout(resyncActiveSearch, 4000);
   } catch (e) {
     appendLog('error', `Stop failed: ${e.message}`);
+    if (btn) { btn.disabled = false; btn.textContent = '■ Stop Search'; }
   }
 }
 
@@ -2513,6 +2548,18 @@ function alreadyFinished(searchId) {
 // "Analyzing…" with Start greyed out forever. So whenever the connection comes
 // back, the tab becomes visible again, or every few seconds during a search,
 // ask the server for the real state and catch up (new leads + the ending).
+// Final cost line: ask the server for the saved totals (a moment after the end).
+async function showFinalCost(searchId, leads) {
+  await new Promise(r => setTimeout(r, 400));
+  try {
+    const r = await apiFetch(`/api/searches/${searchId}`); if (!r.ok) return;
+    const s = await r.json(); if (!s.cost) return;
+    const per = leads > 0 ? ` · ${(s.cost.serperCredits / leads).toFixed(1)} credits per lead` : '';
+    showCost(s.cost, (s.mode === 'efficient' ? '⚡ Efficient' : '🔍 Thorough') + ' · final');
+    const el = document.getElementById('cost-line'); if (el && per) el.innerHTML += per;
+    const mine = state.allSearches.find(x => (x.id || x._id) === searchId); if (mine) { mine.cost = s.cost; mine.mode = s.mode; }
+  } catch (_) {}
+}
 let resyncing = false;
 async function resyncActiveSearch() {
   const id = state.activeSearchId;
@@ -2536,6 +2583,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) resy
 
 function handleSearchComplete(searchId, total, researchMode, noNewResults) {
   if (alreadyFinished(searchId)) return; // reconnect-resync and the live message can both report the same end
+  showFinalCost(searchId, total);
   appendLog('success', researchMode ? `Re-search complete! Found ${total} new leads.` : `Search complete! Found ${total} leads.`);
   document.getElementById('start-btn').disabled = false;
   setStatus('connected', 'Connected');
@@ -2563,6 +2611,7 @@ function handleSearchError(searchId, error) {
 
 function handleSearchStopped(searchId, total) {
   if (alreadyFinished(searchId)) return; // reconnect-resync and the live message can both report the same end
+  showFinalCost(searchId, total);
   const count = total || 0;
   appendLog('warn', `Search stopped by user — ${count} lead${count !== 1 ? 's' : ''} saved before stopping.`);
   document.getElementById('start-btn').disabled = false;
@@ -3296,7 +3345,7 @@ function renderHistory() {
       <div class="history-card-header">
         <div>
           <div class="history-card-title">${escHtml(search.category || '–')} in ${escHtml(search.location || '–')}</div>
-          <div class="history-card-date">${date}</div>
+          <div class="history-card-date">${date} · ${search.mode === 'efficient' ? '⚡ Efficient' : '🔍 Thorough'}</div>
         </div>
         <div style="display:flex;gap:6px;align-items:flex-start">
           ${runBadgeHtml(status)}
@@ -3321,6 +3370,7 @@ function renderHistory() {
           <div class="history-meta-value" style="color:var(--amber)">${leadsCount}</div>
         </div>
       </div>
+      ${search.cost && (search.cost.serperRequests || search.cost.aiRequests || search.cost.cacheHits) ? `<div style="margin-top:10px;font-size:11.5px;color:var(--text-dim);">💰 ${(search.cost.serperCredits || 0).toLocaleString()} Serper credits · ${search.cost.aiRequests || 0} AI req · ≈ $${(search.cost.usd || 0).toFixed(3)}${leadsCount ? ` · ${(search.cost.serperCredits / leadsCount).toFixed(1)} credits/lead` : ''}${search.cost.cacheHits ? ` · ♻️ ${search.cost.cacheHits} reused` : ''}</div>` : ''}
       ${status === 'running' ? `<div style="margin-top:12px;">
         <button class="btn btn-red btn-sm" onclick="event.stopPropagation();stopSearchById('${id}')">■ Stop</button>
       </div>` : ''}
@@ -3755,12 +3805,12 @@ function loadOwnerAudit() {
   }).catch(() => {});
 }
 
-const AI_FEATURE_LABELS = { 'phone-hunt': '📞 Phone hunting', 'deep-research': '🤖 AI Deep Research', 'query-variants': '🧠 Search wording', other: 'Other' };
+const AI_FEATURE_LABELS = { 'extract': '🧾 Reading lookup results', 'phone-hunt': '📞 Phone hunting', 'deep-research': '🤖 AI Deep Research', 'query-variants': '🧠 Search wording', other: 'Other' };
 function loadOwnerAIUsage() {
   const el = document.getElementById('owner-ai-usage');
   if (!el) return;
   apiFetch('/api/owner/ai-usage').then(r => r.json()).then(u => {
-    if (!u.provider) { el.innerHTML = 'No AI key is set — the app makes no AI requests.'; return; }
+    if (!u.provider) { el.innerHTML = '<div>No AI key is set — the app makes no AI requests.</div><div id="owner-mode-stats" style="margin-top:12px;"></div>'; loadOwnerModeStats(); return; }
     const fmt = n => (n || 0).toLocaleString();
     const over = u.lastHour.tokens >= u.alertLimits.tokensPerHour || u.lastHour.requests >= u.alertLimits.requestsPerHour;
     const card = (label, v) => `<div class="owner-stat-card"><div class="owner-stat-value" style="font-size:20px;">${fmt(v.requests)}</div><div class="owner-stat-label">${label} — ${fmt(v.tokens)} tokens</div></div>`;
@@ -3776,8 +3826,23 @@ function loadOwnerAIUsage() {
       ${u.byFeature24h.length ? u.byFeature24h.map(f => healthRow(true, AI_FEATURE_LABELS[f.feature] || f.feature, `${fmt(f.requests)} requests · ${fmt((f.prompt_tokens || 0) + (f.completion_tokens || 0))} tokens${f.failed ? ' · ' + f.failed + ' failed' : ''}`)).join('') : '<div>No AI requests in the last 24 hours.</div>'}
       <div style="font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.4px;margin:12px 0 6px;">Requests per hour (last 48h)</div>
       <div style="display:flex;align-items:flex-end;gap:2px;height:64px;border-bottom:1px solid var(--border);">${bars || '<span style="font-size:12px;">No data yet</span>'}</div>
+      <div id="owner-mode-stats" style="margin-top:12px;"></div>
       <div style="font-size:11.5px;margin-top:8px;">You get an email (if Gmail is set up) and a 🚨 line in the Railway log when one hour goes above ${fmt(u.alertLimits.requestsPerHour)} requests or ${fmt(u.alertLimits.tokensPerHour)} tokens. Change with AI_ALERT_REQUESTS_PER_HOUR / AI_ALERT_TOKENS_PER_HOUR.</div>`;
+    loadOwnerModeStats();
   }).catch(e => { el.textContent = 'Could not load AI usage: ' + e.message; });
+}
+
+// Efficient vs Thorough: average cost of a finished search in each style (30 days).
+function loadOwnerModeStats() {
+  const el = document.getElementById('owner-mode-stats'); if (!el) return;
+  apiFetch('/api/owner/mode-stats').then(r => r.json()).then(rows => {
+    if (!Array.isArray(rows) || !rows.length) { el.innerHTML = '<div style="font-size:12px;">Run a few searches in each style to compare them here.</div>'; return; }
+    const label = { efficient: '⚡ Efficient', thorough: '🔍 Thorough' };
+    el.innerHTML = `<div style="font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.4px;margin:6px 0;">Average per search (30 days)</div>
+      <div class="table-wrap"><table><thead><tr><th>Style</th><th>Searches</th><th>Serper credits</th><th>AI requests</th><th>Leads</th><th>Credits / lead</th><th>≈ $</th></tr></thead><tbody>
+      ${rows.map(r => `<tr><td>${label[r.mode] || escHtml(r.mode)}</td><td>${r.searches}</td><td>${r.avgCredits}</td><td>${r.avgAiRequests}</td><td>${r.avgLeads}</td><td>${r.creditsPerLead ?? '–'}</td><td>$${r.avgUsd.toFixed(3)}</td></tr>`).join('')}
+      </tbody></table></div>`;
+  }).catch(() => {});
 }
 
 function healthRow(ok, label, detail) {
@@ -4502,6 +4567,34 @@ let authMode = 'login';
 let authGateReturnTo = 'app'; // 'app' | 'landing' — where closeAuthGate() goes back to
 
 let resetToken = null; // set when the page was opened from an emailed reset link
+
+// ── Search style (Efficient / Thorough) ─────────────────────────────────────
+let searchMode = 'thorough';
+try { const m = localStorage.getItem('lh_mode'); if (m === 'efficient' || m === 'thorough') searchMode = m; } catch (_) {}
+function setSearchMode(m) {
+  searchMode = m === 'efficient' ? 'efficient' : 'thorough';
+  try { localStorage.setItem('lh_mode', searchMode); } catch (_) {}
+  document.querySelectorAll('#mode-picker .mode-btn').forEach(b => b.classList.toggle('selected', b.dataset.mode === searchMode));
+}
+document.addEventListener('DOMContentLoaded', () => setSearchMode(searchMode));
+setSearchMode(searchMode);
+
+// ── Live cost of the running search ──────────────────────────────────────────
+function fmtCost(c) {
+  if (!c) return '';
+  const parts = [`🔎 Serper: <strong>${(c.serperCredits || 0).toLocaleString()}</strong> credits (${c.serperRequests || 0} requests${c.freeSearches ? ', +' + c.freeSearches + ' free' : ''})`];
+  parts.push(`🤖 AI: <strong>${c.aiRequests || 0}</strong> request${c.aiRequests === 1 ? '' : 's'} (${(c.aiTokens || 0).toLocaleString()} tokens)`);
+  if (c.cacheHits) parts.push(`♻️ reused: <strong>${c.cacheHits}</strong>`);
+  if (c.skippedFree) parts.push(`⏭️ skipped free: <strong>${c.skippedFree}</strong>`);
+  parts.push(`≈ <strong>$${(c.usd || 0).toFixed(3)}</strong>`);
+  return parts.join(' · ');
+}
+function showCost(c, label) {
+  const el = document.getElementById('cost-line');
+  if (!el || !c) return;
+  el.style.display = '';
+  el.innerHTML = (label ? `<strong>${label}</strong> — ` : '') + fmtCost(c);
+}
 
 function setAuthMode(mode) {
   authMode = mode;

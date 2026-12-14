@@ -7,7 +7,7 @@ const {
   bestPhone, extractEmail, normalizePhone, getCountryCode, cleanSearchName,
 } = require('./util');
 
-async function findInstagram({ name, city, country, websiteUrl, hint }, log) {
+async function findInstagram({ name, city, country, websiteUrl, hint, noSearch = false }, log) {
   const result = {
     handle: null, url: null, followers: null, posts: null,
     postsPerMonth: null, lastPost: null, bio: null, phoneFromBio: null, emailFromBio: null,
@@ -53,7 +53,7 @@ async function findInstagram({ name, city, country, websiteUrl, hint }, log) {
 
   // 4. Targeted search as a last resort (works keyless — serper() degrades to
   //    the free DDG/Bing engine when the key is missing or out of credits).
-  if (!result.handle) {
+  if (!result.handle && !noSearch) { // Efficient mode: no extra paid search — the lookup results were already mined
     try {
       const found = await searchInstagram(name, city, country, log);
       if (found) Object.assign(result, found);

@@ -103,6 +103,16 @@ get a real account silently in the background), Starter ($9/mo), and Pro
 > cancel by hand in PayPal. **Not verified against live PayPal** (no credentials
 > in dev): refund-event mapping via `getSale`, `plan_overridden` rejection.
 
+> **Search styles & cost (Dec 2026).** Every search has a style: **⚡ Efficient**
+> (1 lookup per business, 2 map pans, no AI-written queries, no backfill / Instagram /
+> TikTok searches — handles are read from the one lookup; with AI ticked a single
+> small AI request reads the already-fetched results for a missing phone; reuses
+> lookups cached for 30 days) or **🔍 Thorough** (the original full pipeline).
+> `agent/meter.js` carries a per-search meter + cancel switch through every
+> Serper/AI call: the live cost line, History badges and Owner → "Average per
+> search" table come from it (Serper credits are read from Serper's own `credits`
+> field). **Stop** now aborts in-flight requests and ends the search in ~150 ms.
+
 ## 3. CRITICAL: the database (read this before anything else)
 
 The app stores everything — every user, every subscription, every lead — in

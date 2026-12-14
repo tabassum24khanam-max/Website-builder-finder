@@ -74,8 +74,9 @@ function httpGet(url, { timeoutMs = 8000, maxRedirects = 4, maxBytes = 250000, h
 // consumer (AI agent, IG/TikTok finders, backfill, phone agent) keeps working.
 // /places has no free equivalent here — discovery falls back to OSM instead.
 
-function serperRaw(path, body, apiKey, timeoutMs = 12000) {
+function serperRaw(path, body, apiKey, timeoutMs = 12000, signal = null) {
   return new Promise((resolve, reject) => {
+    if (signal && signal.aborted) return reject(new Error('cancelled'));
     const data = JSON.stringify(body);
     const req = https.request({
       hostname: 'google.serper.dev', path, method: 'POST',
@@ -94,6 +95,8 @@ function serperRaw(path, body, apiKey, timeoutMs = 12000) {
     });
     req.on('error', reject);
     req.setTimeout(timeoutMs, () => { req.destroy(); reject(new Error('serper timeout')); });
+    // Stop pressed / target reached: cut the request off instead of waiting for it.
+    if (signal) signal.addEventListener('abort', () => { req.destroy(); const e = new Error('cancelled'); e.sent = true; reject(e); }, { once: true }); // e.sent: it was already on the wire (probably charged)
     req.write(data);
     req.end();
   });
@@ -104,6 +107,10 @@ async function serper(path, body, apiKey, timeoutMs = 12000) {
   // before degrading — see serper-pool.js. Falls back to just `apiKey` alone
   // when no pool is configured, so single-key setups behave exactly as before.
   const { loadKeys, healthyKeys, markDead, isQuotaOrAuthError } = require('./serper-pool');
+  const meter = require('./meter');
+  const ctx = meter.current();
+  // A stopped search must not start any new (paid) request.
+  if (ctx && ctx.cancelled()) throw new Error('cancelled');
   // When keys are configured, only HEALTHY ones are tried — if every one is
   // benched (out of credit), skip Serper entirely and use the free fallback
   // instead of hammering dead keys. A benched key is retried after 30 minutes.
@@ -113,8 +120,13 @@ async function serper(path, body, apiKey, timeoutMs = 12000) {
   let lastErr = keysToTry.length ? null : new Error(configured ? 'all Serper keys are out of credit' : 'no serper key');
   for (const key of keysToTry) {
     try {
-      return await serperRaw(path, body, key, timeoutMs);
+      const out = await serperRaw(path, body, key, timeoutMs, ctx ? ctx.ac.signal : null);
+      // Count what Serper itself reports it charged (falls back to an estimate).
+      const reported = out && typeof out.credits === 'number' ? out.credits : ((path === '/search' && (body.num || 10) > 10) ? 2 : 1);
+      meter.addSerper(reported, false);
+      return out;
     } catch (e) {
+      if (e && e.message === 'cancelled') { if (e.sent) meter.addSerper(1, false); throw e; } // not the key's fault; a request already sent is counted as charged
       lastErr = e;
       if (isQuotaOrAuthError(e.message)) {
         if (configured) markDead(key, e.message); // single key included, so the dashboard + low-key alert are truthful
@@ -128,7 +140,7 @@ async function serper(path, body, apiKey, timeoutMs = 12000) {
     try {
       const { freeSearch } = require('./free-search'); // lazy: avoids require cycles
       const r = await freeSearch(String(body.q || ''), { num: body.num || 10 });
-      if (r.organic.length) return { organic: r.organic, _free: r.source };
+      if (r.organic.length) { meter.addSerper(0, true); return { organic: r.organic, _free: r.source }; }
     } catch {}
   }
   throw lastErr;
