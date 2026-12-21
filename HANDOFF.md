@@ -445,3 +445,6 @@ follow them to avoid re-introducing already-fixed problems:
 - Git commit history on `claude/inspiring-shannon-crcCD` — commit messages in
   this project have consistently explained *why*, not just *what*; reading
   the last 10-15 commits will give useful context fast.
+
+## Messages page (owner only)
+`routes/outreach.js`, `lib/outreach.js`, table `outreach` (one row per phone number). The app queues leads that have no website and a mobile number and writes the message; **Allow** opens the chat with the text filled in and the owner presses send. Nothing is sent by the server. Reply buttons drive the next step: one marketing offer at most, then done.

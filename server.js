@@ -101,6 +101,7 @@ for (const key of ['terms', 'privacy', 'refunds']) {
 app.use('/api/auth', authRouter);
 app.use('/api/billing', billingRouter);
 app.use('/api/owner', ownerRouter);
+app.use('/api/outreach', require('./routes/outreach'));
 app.use(express.static(path.join(__dirname, 'public')));
 
 // ─── WebSocket broadcast helpers ────────────────────────────────────────────

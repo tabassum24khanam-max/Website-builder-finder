@@ -540,7 +540,7 @@ module.exports = {
   UA, withTimeout, delay, haversineKm, httpGet, serper,
   normalizeForMatch, cleanUrl, isSocialOrDirectory, extractSocialHandle, tldCountryConflict,
   extractPhones, isStrongPhone, bestPhone, pickPhone, normalizePhone, extractEmail, cleanSearchName,
-  isValidPhone, isTollFreeNumber, toNational,
+  isValidPhone, isTollFreeNumber, toNational, DIAL,
   parseCount, parseFollowers, parsePosts,
   isInfluencerHandle, verifyHandle, getCountryCode, knownCountryCode, trackCost, whatsappPhoneFromUrl, arabicNameTokens,
 };

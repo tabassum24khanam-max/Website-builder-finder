@@ -179,6 +179,14 @@ try { db.exec('ALTER TABLE searches ADD COLUMN research_rounds_used INTEGER NOT 
 try { db.exec('ALTER TABLE leads ADD COLUMN possible_website TEXT'); } catch (_) {} // unconfirmed own-site hint (⚠️ on the card)
 // Search style + what the search actually cost (so Efficient vs Thorough can be compared).
 try { db.exec('ALTER TABLE users ADD COLUMN home_json TEXT'); } catch (_) {} // the customer's saved home location
+try { db.exec('ALTER TABLE users ADD COLUMN outreach_json TEXT'); } catch (_) {} // Messages page: name + templates
+// One row per phone number, so "never contact" survives deleting the search
+// and the same business turning up again in another one.
+db.exec(`CREATE TABLE IF NOT EXISTS outreach (
+  user_id TEXT NOT NULL, phone TEXT NOT NULL, lead_id TEXT, name TEXT, country TEXT, state TEXT NOT NULL,
+  sent_at INTEGER, offer_sent_at INTEGER, replied_at INTEGER, updated_at INTEGER NOT NULL,
+  PRIMARY KEY (user_id, phone)
+)`);
 for (const col of ["memory_hits INTEGER NOT NULL DEFAULT 0", "saved_credits REAL NOT NULL DEFAULT 0", "mode TEXT", "serper_credits REAL NOT NULL DEFAULT 0", "serper_requests INTEGER NOT NULL DEFAULT 0", "free_searches INTEGER NOT NULL DEFAULT 0",
   "ai_requests INTEGER NOT NULL DEFAULT 0", "ai_tokens INTEGER NOT NULL DEFAULT 0", "cache_hits INTEGER NOT NULL DEFAULT 0", "skipped_free INTEGER NOT NULL DEFAULT 0"]) {
   try { db.exec('ALTER TABLE searches ADD COLUMN ' + col); } catch (_) {}
@@ -509,6 +517,7 @@ function previouslySeenNames(userId, category, cityLabel, { noWebsiteOnly = true
 const deleteUserCompletely = db.transaction((userId) => {
   db.prepare('DELETE FROM searches WHERE user_id = ?').run(userId);
   db.prepare('DELETE FROM seen_businesses WHERE user_id = ?').run(userId);
+  db.prepare('DELETE FROM outreach WHERE user_id = ?').run(userId);
   db.prepare('DELETE FROM sessions WHERE data LIKE ?').run(`%"userId":"${userId}"%`);
   db.prepare('DELETE FROM users WHERE id = ?').run(userId);
 });
