@@ -9,7 +9,7 @@ const flow = require('../lib/outreach-flow');
 const { SKIP_MS, getRow, allRows, candidates, leadFor, settingsOf, setSetting, storeSettings } = flow;
 const { sampleFor } = require('../lib/samples');
 
-const QUEUE_SIZE = 15;
+const QUEUE_SIZE = 30;
 
 const router = express.Router();
 router.use(requireOwner);
@@ -108,6 +108,7 @@ router.post('/settle', (req, res) => {
   const { phone, sent } = req.body || {};
   answer(res, flow.finishSend(req.user.id, { phone, result: sent === true ? 'sent' : 'not_sent' }));
 });
+router.post('/limit', (req, res) => answer(res, flow.setLimit(req.user.id, req.body && req.body.limit)));
 router.post('/pause', (req, res) => { flow.setPaused(req.user.id, req.body && req.body.paused ? 'You paused it.' : null); res.json({ success: true }); });
 
 module.exports = router;
