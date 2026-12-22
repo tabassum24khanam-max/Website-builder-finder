@@ -2294,7 +2294,8 @@ function renderMessages() {
   const sendCard = (x, state, note) => `<div class="msg-card" data-lead="${e(x.lead_id && state === 'sent' ? x.lead_id : '')}" data-phone="${e(x.phone)}">
       <div class="msg-name">${e(x.name)}</div>
       <div class="msg-dim">+${e(x.phone)}${x.city ? ' · ' + e(x.city) : ''}${note ? ' · ' + note : ''}</div>
-      <textarea dir="auto" aria-label="Message">${e(x.message)}</textarea>
+      <textarea dir="auto" aria-label="Message" maxlength="1500" data-kind="${state === 'sent' ? 'pitch' : 'offer'}">${e(x.message)}</textarea>
+      <div class="msg-dim msg-note" role="status" style="margin-bottom:10px;">Change it here and it's remembered for every business.</div>
       <a class="msg-b go" target="_blank" rel="noopener" data-mark="${state}" href="${e(chatLink(x.phone, x.message))}">✓ Allow: open in WhatsApp</a>
       <div class="msg-row">${state === 'sent' ? btn('Skip', 'skipped') : ''}${btn('Never contact', 'stopped', 'no')}</div></div>`;
   const tpl = (k, label) => `<label class="msg-dim">${label}<textarea dir="auto" id="msg-${k}">${e(s[k])}</textarea></label>`;
@@ -2340,18 +2341,44 @@ async function copySamplePrompt(leadId) {
   catch (_) { showToast('error', '⚠️', 'Could not copy. Open the business in All Leads to copy it.'); }
 }
 
+// Editing the message on a card changes it for every business. Saves run one
+// after another so an older edit can never land on top of a newer one.
+let msgSaving = Promise.resolve(), msgTimer = null;
+function rememberMessage(card) {
+  clearTimeout(msgTimer);
+  const ta = card.querySelector('textarea[data-kind]');
+  if (!ta || ta.value === (ta.dataset.saved ?? ta.defaultValue)) return msgSaving;
+  const text = ta.value, note = card.querySelector('.msg-note');
+  if (!text.trim()) { note.textContent = 'An empty message is not saved.'; return msgSaving; }
+  ta.dataset.saved = text;
+  msgSaving = msgSaving.then(async () => {
+    const r = await apiFetch('/api/outreach/template', { method: 'PUT', keepalive: true, body: JSON.stringify({ kind: ta.dataset.kind, text, lead_id: card.dataset.lead || undefined, phone: card.dataset.phone }) }).catch(() => null);
+    if (!r || !r.ok) { delete ta.dataset.saved; note.textContent = 'Not saved. Check your connection.'; showToast('error', '⚠️', 'Your message was not saved.'); return; }
+    const d = await r.json();
+    const box = document.getElementById('msg-' + d.key); if (box) box.value = d.template;
+    note.textContent = d.hasBusiness ? '✓ Saved for every business. Each one gets its own name.'
+      : "✓ Saved for every business. It has no business name in it, so everyone gets exactly this text.";
+  });
+  return msgSaving;
+}
 document.getElementById('msg-root').addEventListener('input', (ev) => {
   const card = ev.target.closest('.msg-card'), link = card && card.querySelector('a.go');
-  if (link) link.href = chatLink(card.dataset.phone, ev.target.value);
+  if (!link || !ev.target.dataset.kind) return;
+  const fillIn = { '{me}': msgData.settings.name, '{business}': card.querySelector('.msg-name').textContent };
+  link.href = chatLink(card.dataset.phone, ev.target.value.replace(/\{(me|business)\}/g, (m) => fillIn[m]));
+  clearTimeout(msgTimer); msgTimer = setTimeout(() => rememberMessage(card), 900);
 });
+document.getElementById('msg-root').addEventListener('change', (ev) => { if (ev.target.dataset.kind) rememberMessage(ev.target.closest('.msg-card')); });
 document.getElementById('msg-root').addEventListener('click', async (ev) => {
   const b = ev.target.closest('[data-mark]'); if (!b) return;
   const card = b.closest('.msg-card'), state = b.dataset.mark;
   if (card.dataset.busy) { ev.preventDefault(); return; }
   if (state === 'stopped' && !confirm('Never message this business again?')) return;
   card.dataset.busy = '1';
+  const remembered = rememberMessage(card);
   const r = await apiFetch('/api/outreach/mark', { method: 'POST', keepalive: true, body: JSON.stringify({ state, lead_id: card.dataset.lead || undefined, phone: card.dataset.phone }) }).catch(() => null);
   if (!r || !r.ok) showToast('error', '⚠️', (r && (await r.json().catch(() => ({}))).error) || 'Could not save that. Check your connection.');
+  await remembered; // so the next card already shows the edited message
   loadMessages();
 });
 

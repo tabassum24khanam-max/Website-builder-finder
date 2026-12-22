@@ -3,7 +3,7 @@
 const express = require('express');
 const { db, q } = require('../db');
 const { requireOwner } = require('../middleware/auth');
-const { leadDigits, fill, DEFAULTS } = require('../lib/outreach');
+const { leadDigits, fill, toTemplate, language, DEFAULTS } = require('../lib/outreach');
 
 const router = express.Router();
 router.use(requireOwner);
@@ -39,6 +39,12 @@ const leadFor = db.prepare(`SELECT leads.*, searches.country FROM leads JOIN sea
   WHERE leads.id = ? AND searches.user_id = ?`);
 
 function settingsOf(user) { try { return JSON.parse(user.outreach_json) || {}; } catch (_) { return {}; } }
+
+function setSetting(cur, k, value) {
+  const v = value.trim().slice(0, k === 'name' ? 80 : 1500);
+  if (v && v !== DEFAULTS[k]) cur[k] = v; else delete cur[k]; // cleared → back to the default
+}
+function storeSettings(userId, cur) { db.prepare('UPDATE users SET outreach_json = ? WHERE id = ?').run(JSON.stringify(cur), userId); }
 
 router.get('/', (req, res) => {
   const settings = settingsOf(req.user);
@@ -79,12 +85,24 @@ router.get('/', (req, res) => {
 router.put('/settings', (req, res) => {
   const cur = settingsOf(req.user);
   for (const k of ['name', ...Object.keys(DEFAULTS)]) {
-    if (typeof req.body[k] !== 'string') continue;
-    const v = req.body[k].trim().slice(0, k === 'name' ? 80 : 1500);
-    if (v && v !== DEFAULTS[k]) cur[k] = v; else delete cur[k]; // cleared → back to the default
+    if (typeof req.body[k] === 'string') setSetting(cur, k, req.body[k]);
   }
-  db.prepare('UPDATE users SET outreach_json = ? WHERE id = ?').run(JSON.stringify(cur), req.user.id);
+  storeSettings(req.user.id, cur);
   res.json({ success: true });
+});
+
+// The message was edited on one business's card: remember it for all of them.
+router.put('/template', (req, res) => {
+  const { kind, text, lead_id, phone } = req.body;
+  if (!['pitch', 'offer'].includes(kind) || typeof text !== 'string' || !text.trim()) return res.status(400).json({ error: 'The message is empty.' });
+  const biz = (lead_id && leadFor.get(String(lead_id), req.user.id)) || getRow.get(req.user.id, String(phone || ''));
+  if (!biz) return res.status(404).json({ error: 'Not found' });
+  const cur = settingsOf(req.user);
+  const key = `${kind}_${language(biz)}`;
+  setSetting(cur, key, toTemplate(text, biz, cur));
+  storeSettings(req.user.id, cur);
+  const template = cur[key] || DEFAULTS[key];
+  res.json({ success: true, key, template, hasBusiness: template.includes('{business}') });
 });
 
 router.post('/mark', (req, res) => {

@@ -448,3 +448,4 @@ follow them to avoid re-introducing already-fixed problems:
 
 ## Messages page (owner only)
 `routes/outreach.js`, `lib/outreach.js`, table `outreach` (one row per phone number). The app queues leads that have no website and a mobile number and writes the message; **Allow** opens the chat with the text filled in and the owner presses send. Nothing is sent by the server. Reply buttons drive the next step: one marketing offer at most, then done.
+Editing the message on a card saves it as the template for every business (`PUT /api/outreach/template`; the business name and owner name turn back into `{business}` / `{me}`). Arabic and English versions, and the first message and the marketing offer, are remembered separately.
