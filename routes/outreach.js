@@ -49,6 +49,7 @@ router.get('/', (req, res) => {
     approved: pick('approved', 'offer_approved'),
     unfinished: pick('sending', 'offer_sending'),
     sending: flow.sendStatus(req.user.id),
+    held: flow.heldBack(rows),
     senderOn: now - (senderSeen.get(req.user.id) || 0) < 3 * 60000,
     counts: {
       today: rows.reduce((n, r) => n + (r.sent_at >= since) + (r.offer_sent_at >= since), 0),
@@ -121,6 +122,8 @@ router.post('/approve', (req, res) => {
   if (!approved) return res.status(results[0].status).json({ error: results[0].error });
   res.json({ success: true, approved, failed: results.length - approved });
 });
+
+router.post('/take-back-all', (req, res) => res.json({ success: true, count: flow.takeBackAll(req.user.id) }));
 
 // Claude stopped half way; the owner looked in the chat and says what happened.
 router.post('/settle', (req, res) => {
