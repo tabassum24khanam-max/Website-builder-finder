@@ -2340,7 +2340,7 @@ function renderMessages() {
       <div class="msg-row">${btn('Interested', 'interested', 'yes')}${btn('Ready to pay', 'ready_to_pay', 'yes')}${offer ? '' : btn('No website needed', 'offer_ready')}${btn('No reply', 'no_reply')}${btn('Stop messaging', 'stopped', 'no')}${btn("I didn't send it", 'undo')}</div></div>`; }));
     h.push(`<details class="msg-card" style="margin-top:22px;"><summary>Change my name and messages</summary><p class="msg-dim">{me} becomes your name and {business} becomes theirs. Empty a box to get the original back.</p>
       <label class="msg-dim">Your name<input id="msg-name" maxlength="80" dir="auto" value="${e(s.name)}"></label>
-      <label class="msg-dim">What Claude may tell people (prices, delivery time, what's included)<textarea dir="auto" id="msg-facts" maxlength="1500">${e(s.facts)}</textarea></label>
+      <label class="msg-dim">Your prices, delivery time and what's included (Claude uses these to suggest answers to you)<textarea dir="auto" id="msg-facts" maxlength="1500">${e(s.facts)}</textarea></label>
       ${tpl('pitch_ar', 'First message, Arabic')}${tpl('offer_ar', 'Marketing offer, Arabic')}${tpl('pitch_en', 'First message, English')}${tpl('offer_en', 'Marketing offer, English')}
       <button class="msg-b go" onclick="saveMessageSettings()">Save</button></details>`);
   }
