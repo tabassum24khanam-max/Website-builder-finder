@@ -2340,6 +2340,9 @@ function renderMessages() {
       const offer = x.state === 'offer_sent';
       return `<div class="msg-card" data-phone="${e(x.phone)}"><div class="msg-name">${e(x.name)}</div><div class="msg-dim">${offer ? 'Marketing offer sent' : 'Messaged'} ${new Date(offer ? x.offer_sent_at : x.sent_at).toLocaleDateString()}. What did they say?</div>
       <div class="msg-row">${btn('Interested', 'interested', 'yes')}${btn('Ready to pay', 'ready_to_pay', 'yes')}${offer ? '' : btn('No website needed', 'offer_ready')}${btn('No reply', 'no_reply')}${btn('Stop messaging', 'stopped', 'no')}${btn("I didn't send it", 'undo')}</div></div>`; }));
+    h.push(`<details class="msg-card" style="margin-top:22px;"><summary>Backup sender for your laptop (free)</summary><p class="msg-dim">Sends your approved messages from your own WhatsApp if Claude can't. Uses no Claude usage. Don't run it while Claude is sending.</p>
+      <a class="msg-b" href="/api/outreach/sender/download">Download it</a>
+      <ol class="msg-dim" style="padding-left:20px;"><li>Right-click the downloaded file and choose Extract All.</li><li>In Chrome open <b>chrome://extensions</b> and turn on Developer mode (top right).</li><li>Click Load unpacked and pick the <b>leadhunter-sender</b> folder.</li><li>Open web.whatsapp.com and link your phone.</li><li>Click the puzzle icon, then LeadHunter Sender, then Start sending.</li></ol></details>`);
     h.push(`<details class="msg-card" style="margin-top:22px;"><summary>Change my name and messages</summary><p class="msg-dim">{me} becomes your name and {business} becomes theirs. Empty a box to get the original back.</p>
       <label class="msg-dim">Your name<input id="msg-name" maxlength="80" dir="auto" value="${e(s.name)}"></label>
       <label class="msg-dim">Your prices, delivery time and what's included (Claude uses these to suggest answers to you)<textarea dir="auto" id="msg-facts" maxlength="1500">${e(s.facts)}</textarea></label>

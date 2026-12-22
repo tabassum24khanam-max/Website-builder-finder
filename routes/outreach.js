@@ -6,7 +6,7 @@ const { q } = require('../db');
 const { requireOwner } = require('../middleware/auth');
 const { leadDigits, fill, toTemplate, language, DEFAULTS } = require('../lib/outreach');
 const flow = require('../lib/outreach-flow');
-const { SKIP_MS, getRow, allRows, candidates, leadFor, settingsOf, setSetting, storeSettings } = flow;
+const { chatWebLink, SKIP_MS, getRow, allRows, candidates, leadFor, settingsOf, setSetting, storeSettings } = flow;
 const { sampleFor } = require('../lib/samples');
 
 const QUEUE_SIZE = 30;
@@ -109,6 +109,19 @@ router.post('/settle', (req, res) => {
   answer(res, flow.finishSend(req.user.id, { phone, result: sent === true ? 'sent' : 'not_sent' }));
 });
 router.post('/limit', (req, res) => answer(res, flow.setLimit(req.user.id, req.body && req.body.limit)));
-router.post('/pause', (req, res) => { flow.setPaused(req.user.id, req.body && req.body.paused ? 'You paused it.' : null); res.json({ success: true }); });
+router.post('/pause', (req, res) => { const b = req.body || {}; flow.setPaused(req.user.id, b.paused ? (typeof b.reason === 'string' && b.reason) || 'You paused it.' : null); res.json({ success: true }); });
+
+// The free backup sender (sender/): a small add-on in the owner's own Chrome
+// that uses their login here and follows the same limits as Claude.
+router.get('/sender/download', (req, res) => {
+  res.set({ 'Content-Type': 'application/zip', 'Content-Disposition': 'attachment; filename="leadhunter-sender.zip"' }).send(require('../lib/sender-zip').senderZip(require('./oauth').baseUrl(req)));
+});
+router.post('/sender/next', (req, res) => {
+  if (allRows.all(req.user.id).some(r => /sending$/.test(r.state))) return res.status(409).json({ error: 'One message was started but not confirmed. Answer "Did this one send?" in LeadHunter first.' });
+  const r = flow.startSend(req.user.id);
+  if (!r.ok) return res.status(r.status).json({ error: r.error });
+  res.json({ name: r.row.name, phone: r.row.phone, message: r.row.message, link: chatWebLink(r.row) });
+});
+router.post('/sender/done', (req, res) => answer(res, flow.finishSend(req.user.id, req.body || {})));
 
 module.exports = router;

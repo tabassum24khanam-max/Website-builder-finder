@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "LeadHunter Sender",
+  "version": "1.0",
+  "description": "Sends the messages you approved in LeadHunter from your own WhatsApp Web.",
+  "permissions": ["scripting", "power"],
+  "host_permissions": ["https://web.whatsapp.com/*", "__APP__/*"],
+  "action": { "default_title": "Open LeadHunter Sender" },
+  "background": { "service_worker": "background.js" }
+}
