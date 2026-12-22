@@ -376,6 +376,14 @@
   .st-row { display: flex; gap: 12px; align-items: flex-start; border-top: 1px solid var(--border); padding: 10px 0; }
   .msg-card .st-row input { width: 22px; height: 22px; margin: 2px 0 0; padding: 0; flex: none; }
   .st-row details { flex: 1; min-width: 0; }
+  .st-warn { font-size: 13px; color: #fbbf24; margin-top: 4px; } .st-warn a { color: #7dd3fc; display: inline-block; padding: 6px 0; }
+  #send-dialog { margin: auto; width: min(520px, calc(100vw - 24px)); max-height: 86vh; overflow: auto; padding: 18px; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 16px; }
+  #send-dialog::backdrop { background: rgba(0,0,0,.65); }
+  #send-dialog .st-row input { width: 22px; height: 22px; margin: 2px 0 0; flex: none; }
+  .pick-col { width: 44px; } .pick-col input { width: 22px; height: 22px; display: block; }
+  body:not(.is-owner) .pick-col, body:not(.is-owner) .owner-send { display: none !important; }
+  #pick-bar { position: sticky; top: 0; z-index: 5; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; padding: 10px 0; background: var(--bg); }
+  #pick-bar .msg-b { width: auto; padding: 11px 20px; } #pick-bar .msg-b:disabled { opacity: .45; cursor: default; }
   #version-tick { text-align: right; font-size: 12.5px; font-weight: 600; color: #4ade80; padding: 14px 18px 0 80px; }
   #version-tick button { min-height: 40px; border: 0; border-radius: 10px; padding: 8px 14px; font: inherit; font-weight: 700; cursor: pointer; background: #f59e0b; color: #1c1203; }
   .msg-tag { display: inline-block; font-size: 12px; font-weight: 700; color: #4ade80; margin-top: 4px; }
@@ -1663,7 +1671,7 @@
     <!-- ===== SIMPLE START PAGE (owner only): the whole job on one screen ===== -->
     <div class="page" id="page-start">
       <div class="page-header">
-        <div><div class="page-title">Start</div><div class="page-sub">Find, approve, send. Top to bottom.</div></div>
+        <div><div class="page-title">Start</div><div class="page-sub">Your daily job on one page: find, send, replies.</div></div>
         <button class="btn btn-ghost btn-sm" onclick="loadStart()">↻ Refresh</button>
       </div>
       <div class="msg-wrap">
@@ -1675,6 +1683,7 @@
           <div class="msg-dim" style="margin-top:4px;">How far?</div>
           <div class="msg-row" style="grid-template-columns:repeat(3,1fr);margin-bottom:10px;" id="st-km"></div>
           <button class="msg-b go" id="st-find">Find 10 businesses</button>
+          <button class="msg-b" onclick="navigateTo('new-search')" style="margin-top:8px;">More options: street, postal code, map pin, how many</button>
           <div class="msg-dim" id="st-status" role="status" style="margin-top:10px;"></div>
           <button class="msg-b no" id="st-stop" style="display:none;margin-top:8px;">Stop</button>
         </div>
@@ -1687,7 +1696,7 @@
       <div class="page-header">
         <div>
           <div class="page-title">New Search</div>
-          <div class="page-sub">Find businesses and generate qualified leads with AI</div>
+          <div class="page-sub">Find businesses and generate qualified leads with AI<span class="owner-send">. The same search as Start, with every option. Results from both go to All Leads.</span></div>
         </div>
         <div class="export-row" id="export-btns" style="display:none;">
           <!-- shown after search completes -->
@@ -1963,11 +1972,16 @@
         </div>
       </div>
 
+      <div id="pick-bar" class="owner-send">
+        <button class="msg-b" onclick="pickAllLeads()" id="pick-all">Select all</button>
+        <button class="msg-b go" onclick="openSend([...pickedLeads])" id="pick-send" disabled>Send WhatsApp</button>
+      </div>
       <div class="panel" style="padding:0; overflow:hidden;">
         <div class="table-wrap">
           <table id="leads-table">
             <thead>
               <tr>
+                <th class="pick-col"></th>
                 <th>Business</th>
                 <th>Score</th>
                 <th>Website</th>
@@ -1997,6 +2011,7 @@
     </div>
 
     <!-- ===== MESSAGES PAGE (owner only) ===== -->
+    <dialog id="send-dialog"></dialog>
     <div class="page" id="page-messages">
       <div class="page-header">
         <div>
@@ -2332,7 +2347,7 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) chec
 // The daily job on one screen. It uses the same searches and the same approval
 // rules as New Search and Messages, with the cheap settings already chosen.
 let startKm = 5, startOpened = false;
-const startUnticked = new Set();
+const startPicks = new Map(); // what you ticked or unticked, kept across refreshes
 let startData = null;
 const stEl = id => document.getElementById(id);
 function setupStart() {
@@ -2373,7 +2388,7 @@ async function startFind() {
     const d = await r.json();
     if (!r.ok) throw new Error(d.error);
     state.activeSearchId = d.search.id; state.startFound = 0;
-    try { localStorage.setItem('lh_start_cat', category); } catch (_) {}
+    try { localStorage.setItem('lh_start_cat', category); localStorage.setItem('lh_start_where', where); } catch (_) {}
     startBusy(true, 'Searching. This can take a few minutes.');
   } catch (e) { startBusy(false, e.message || 'Could not start. Check your connection.'); }
 }
@@ -2386,62 +2401,118 @@ function startEvent(ev) {
 }
 function startEnded(text) { startBusy(false, text); if (state.currentPage === 'start') loadStart(); }
 
+const SENDER_STEPS = `<a class="msg-b" href="/api/outreach/sender/download">Download the sender</a>
+      <ol class="msg-dim" style="padding-left:20px;"><li>Right-click the downloaded file and choose Extract All.</li><li>In Chrome open <b>chrome://extensions</b> and turn on Developer mode (top right). Remove an older LeadHunter Sender if you have one.</li><li>Click Load unpacked and pick the <b>leadhunter-sender</b> folder.</li><li>Open web.whatsapp.com and link your phone.</li><li>Reload this page. From then on it sends by itself whenever you press Send.</li></ol>`;
+const STATE_WORDS = { approved: 'waiting to send', sending: 'sending now', sent: 'sent, no reply yet', offer_ready: 'said no website', offer_approved: 'waiting to send', offer_sending: 'sending now', offer_sent: 'second message sent', interested: 'interested', ready_to_pay: 'ready to pay' };
+
+// One business with a tickbox. Anything doubtful starts unticked, with the reason.
+const pickRow = (x, on) => {
+  const broken = x.message.includes('\uFFFD'), map = /^https:\/\//.test(x.maps_url || '') ? ` <a href="${escHtml(x.maps_url)}" target="_blank" rel="noopener">Check on Google</a>` : '';
+  const why = broken ? "The name was saved with broken letters, so it can't be sent. To message them, open it in All Leads and type your own message." : x.concern ? `${escHtml(x.concern)}. Tick it only if it's right.${map}` : '';
+  return `<div class="st-row"><input type="checkbox" data-lead="${escHtml(x.lead_id)}" ${broken ? 'disabled' : on ? 'checked' : ''} aria-label="Send to ${escHtml(x.name)}"><details><summary dir="auto">${escHtml(x.name)}</summary><div class="msg-pre" dir="auto">${escHtml(x.message)}</div></details></div>${why ? `<div class="st-warn" style="padding:0 0 10px 34px;">⚠️ ${why}</div>` : ''}`;
+};
+const nameField = id => `<label class="msg-dim">Your name, for the messages<input id="${id}" class="st-in" maxlength="80" placeholder="Your name" dir="auto"></label>`;
+
+// Sends exactly the text that was on screen. Only a name typed just now is filled in.
+async function sendTo(items, nameInput) {
+  const fail = async r => { showToast('error', '⚠️', (r && (await r.json().catch(() => ({}))).error) || 'Could not send. Check your connection.'); return false; };
+  if (nameInput) {
+    const name = nameInput.value.trim();
+    if (!name) { nameInput.focus(); showToast('error', '⚠️', 'Type your name first.'); return false; }
+    let r = await apiFetch('/api/outreach/settings', { method: 'PUT', body: JSON.stringify({ name }) }).catch(() => null);
+    if (!r || !r.ok) return fail(r);
+    r = await apiFetch('/api/outreach/preview', { method: 'POST', body: JSON.stringify({ lead_ids: items.map(x => x.lead_id) }) }).catch(() => null);
+    if (!r || !r.ok) return fail(r);
+    items = (await r.json()).items;
+  }
+  const r = await apiFetch('/api/outreach/approve', { method: 'POST', body: JSON.stringify({ items: items.map(x => ({ lead_id: x.lead_id, message: x.message })) }) }).catch(() => null);
+  if (!r || !r.ok) return fail(r);
+  const d = await r.json();
+  showToast('success', '✅', `${d.approved} on the way.${d.failed ? ` ${d.failed} could not be added.` : ''}`);
+  return true;
+}
+
+// The same question wherever it starts from: who, what they get, and one button.
+async function openSend(ids) {
+  const box = stEl('send-dialog'), e = escHtml;
+  const r = await apiFetch('/api/outreach/preview', { method: 'POST', body: JSON.stringify({ lead_ids: ids }) }).catch(() => null);
+  if (!r || !r.ok) return showToast('error', '⚠️', 'Could not prepare the messages. Check your connection.');
+  const d = await r.json(), one = ids.length === 1;
+  box.innerHTML = `<div class="st-h">Send WhatsApp</div>${d.items.length ? `<p class="msg-dim">Tap a name to read its message.</p>${d.items.map(x => pickRow(x, one || !x.concern)).join('')}` : '<p class="msg-dim">None of these can be messaged.</p>'}
+    ${d.more ? `<p class="msg-dim">${d.more} more left out. Send 30 at a time.</p>` : ''}
+    ${d.blocked.length ? `<details class="msg-dim" style="margin:10px 0;"${d.items.length ? '' : ' open'}><summary>${d.blocked.length} can't be messaged</summary>${d.blocked.map(x => `<div dir="auto" style="padding:4px 0;">${e(x.name)}: ${e(x.why)}</div>`).join('')}</details>` : ''}
+    ${d.items.length && !d.name ? nameField('sd-name') : ''}
+    ${d.items.length ? '<button class="msg-b go" id="sd-go"></button>' : ''}<button class="msg-b" id="sd-close" style="margin-top:8px;">Close</button>`;
+  const ticked = () => [...box.querySelectorAll('[data-lead]:checked')].map(c => d.items.find(x => x.lead_id === c.dataset.lead));
+  const paint = () => { const b = stEl('sd-go'); if (b) { b.textContent = `Send to ${ticked().length}`; b.disabled = !ticked().length; } };
+  box.onchange = paint; paint();
+  stEl('sd-close').onclick = () => box.close();
+  if (stEl('sd-go')) stEl('sd-go').onclick = async () => {
+    stEl('sd-go').disabled = true;
+    if (!await sendTo(ticked(), stEl('sd-name'))) return paint();
+    box.close(); pickedLeads.clear(); navigateTo('start');
+    setTimeout(() => stEl('st-sending')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 600);
+  };
+  box.showModal();
+}
+
 async function loadStart() {
   setupStart();
-  if (!stEl('st-where').value && myHome) stEl('st-where').value = homeName();
+  if (!stEl('st-where').value) { let last = ''; try { last = localStorage.getItem('lh_start_where') || ''; } catch (_) {} stEl('st-where').value = last || homeName(); }
   if (state.activeSearchId) startBusy(true); else startBusy(false);
   const r = await apiFetch('/api/outreach?since=' + new Date().setHours(0, 0, 0, 0)).catch(() => null);
   if (!r || !r.ok) { stEl('st-rest').innerHTML = '<div class="msg-card">Could not load your list. Tap Refresh to try again.</div>'; return; }
   const d = startData = await r.json(), e = escHtml, sd = d.sending, h = [];
-  const list = d.queue.slice(0, Math.max(0, sd.left - sd.approved));
-  h.push('<div class="msg-card"><div class="st-h"><b>2</b>Approve the list</div>');
-  if (!d.settings.name) h.push('<p class="msg-dim">First, what name should the messages use?</p><input id="st-name" class="st-in" maxlength="80" placeholder="Your name" dir="auto" aria-label="Your name"><button class="msg-b go" data-st="name">Save name</button>');
-  else if (!d.queue.length) h.push('<p class="msg-dim">Nobody is waiting. Find some businesses first.</p>');
-  else if (!list.length) h.push(`<p class="msg-dim">${d.queueTotal} waiting, but today's limit of ${sd.limit} is full. Come back tomorrow.</p>`);
-  else h.push(`<p class="msg-dim">Tap a name to read its message. Untick anyone you don't want.</p>${list.map((x, i) => `<div class="st-row"><input type="checkbox" data-pick="${i}" data-lead="${e(x.lead_id)}" checked aria-label="Send to ${e(x.name)}"><details><summary dir="auto">${e(x.name)}</summary><div class="msg-pre" dir="auto">${e(x.message)}</div></details></div>`).join('')}
-    <button class="msg-b go" data-st="approve">Approve</button><button class="msg-b" data-st="messages" style="margin-top:8px;">Change my message</button>`);
-  h.push('</div><div class="msg-card"><div class="st-h"><b>3</b>Send</div>');
-  const laptop = matchMedia('(hover: hover) and (pointer: fine)').matches, ready = document.documentElement.dataset.sender === '1';
-  if (sd.paused) h.push(`<p class="msg-dim">Sending is paused: ${e(sd.paused)}</p><button class="msg-b" data-st="messages">Open Messages</button>`);
-  else if (d.unfinished.length) h.push('<p class="msg-dim">One message was started but not confirmed. Check whether it was sent.</p><button class="msg-b" data-st="messages">Check it</button>');
-  else if (!sd.approved) h.push('<p class="msg-dim">Approve the list first.</p>');
+  document.querySelectorAll('#st-rest [data-lead]').forEach(c => startPicks.set(c.dataset.lead, c.checked));
+  const good = d.queue.filter(x => !x.concern), doubt = d.queue.filter(x => x.concern), room = Math.max(0, sd.left - sd.approved);
+  const row = (x, on) => pickRow(x, startPicks.has(x.lead_id) ? startPicks.get(x.lead_id) : on);
+  h.push('<div class="msg-card"><div class="st-h"><b>2</b>Who gets a message</div>');
+  if (!d.queue.length) h.push(`<p class="msg-dim">Nobody new is waiting. Press Find above.${d.landline ? ` ${d.landline} saved businesses only have a landline, so WhatsApp can't reach them.` : ''}</p>`);
   else {
-    h.push(`<p class="msg-dim"><strong style="color:var(--text);">${sd.approved} ready to send.</strong> ${ready ? 'Keep the laptop open while it works.' : laptop ? 'Add the sender to this Chrome once, then the button appears here.' : 'Open this page on your laptop and press Start sending there.'}</p>`);
-    if (ready) h.push('<button class="msg-b go" data-sender-start>Start sending</button>');
-    else if (laptop) h.push('<button class="msg-b" data-st="messages">Get the sender</button>');
+    h.push(`<p class="msg-dim">These come from your saved searches. Tap a name to read its message.</p>${good.map((x, i) => row(x, i < room)).join('')}`);
+    if (doubt.length) h.push(`<div class="msg-dim" style="border-top:1px solid var(--border);padding-top:12px;"><strong style="color:var(--text);">Check these first</strong><br>They are not ticked, because something may be wrong.</div>${doubt.map(x => row(x, false)).join('')}`);
+    if (!d.settings.name) h.push(nameField('st-name'));
+    h.push('<button class="msg-b go" data-st="send">Send</button><button class="msg-b" data-st="messages" style="margin-top:8px;">Change my message</button>');
   }
-  const hot = d.readyToPay.length + d.interested.length;
-  h.push(`</div><div class="msg-card"><div class="st-h"><b>4</b>Replies</div><p class="msg-dim">${d.counts.today} sent today · ${d.awaiting.length} waiting for a reply · ${hot} interested</p><button class="msg-b" data-st="messages">Record a reply</button></div>`);
-  // A refresh must not undo what is being typed or bring back an unticked business.
+  h.push('</div><div class="msg-card" id="st-sending"><div class="st-h"><b>3</b>Sending</div>');
+  const laptop = matchMedia('(hover: hover) and (pointer: fine)').matches, here = document.documentElement.dataset.sender === '1', on = d.senderOn;
+  if (sd.paused) h.push(`<p class="msg-dim">Sending is paused: ${e(sd.paused)}</p><button class="msg-b" data-st="messages">Open Messages to continue</button>`);
+  else if (d.unfinished.length) h.push('<p class="msg-dim">One message was started but not confirmed. Check whether it was sent.</p><button class="msg-b" data-st="messages">Check it</button>');
+  else {
+    h.push(`<p class="msg-dim"><strong style="color:var(--text);">${sd.approved ? `${sd.approved} waiting to go out.` : 'Nothing is waiting to go out.'}</strong> ${sd.approved > sd.left ? `Today's limit is ${sd.limit}, so the rest go tomorrow. ` : ''}</p>`);
+    h.push(on ? '<p class="msg-dim">✅ Your laptop is connected. It sends by itself between 9 AM and 9 PM. Keep Chrome open and the lid up. You can do other things.</p>'
+      : here ? '<p class="msg-dim">The sender is in this Chrome. It connects within a minute. If this stays, download the newest one from Messages.</p>'
+      : `<p class="msg-dim">⚠️ No laptop is connected, so nothing can go out yet. ${laptop ? 'Do this once in this Chrome:' : 'Turn on your laptop and open Chrome. The first time, open this page there to add the sender.'}</p>${laptop ? SENDER_STEPS : ''}`);
+    if (here && sd.approved) h.push('<button class="msg-b go" data-sender-start>Send now</button>');
+    if (sd.approved) h.push('<button class="msg-b" data-st="messages" style="margin-top:8px;">Cancel one</button>');
+  }
+  const people = [...d.readyToPay, ...d.interested, ...d.unfinished, ...d.approved, ...d.awaiting, ...d.offers], hot = d.readyToPay.length + d.interested.length;
+  h.push(`</div><div class="msg-card"><div class="st-h"><b>4</b>Replies</div><p class="msg-dim">${d.counts.today} sent today · ${d.awaiting.length} waiting for a reply · ${hot} interested</p>
+    ${people.length ? `<details class="msg-dim" style="margin-bottom:10px;"><summary>See everyone (${people.length})</summary>${people.map(x => `<div dir="auto" style="padding:6px 0;border-top:1px solid var(--border);">${e(x.name)}: ${STATE_WORDS[x.state] || ''}</div>`).join('')}</details>` : ''}
+    <button class="msg-b" data-st="messages">Record a reply</button></div>`);
+  // A refresh must not wipe what is being typed.
   const typed = stEl('st-name') && stEl('st-name').value;
-  document.querySelectorAll('#st-rest [data-lead]').forEach(c => { if (c.checked) startUnticked.delete(c.dataset.lead); else startUnticked.add(c.dataset.lead); });
   stEl('st-rest').innerHTML = h.join('');
   if (typed && stEl('st-name')) stEl('st-name').value = typed;
-  document.querySelectorAll('#st-rest [data-lead]').forEach(c => { c.checked = !startUnticked.has(c.dataset.lead); });
   countPicked();
 }
+const startTicked = () => [...document.querySelectorAll('#st-rest [data-lead]:checked')].map(c => startData.queue.find(x => x.lead_id === c.dataset.lead)).filter(Boolean);
 function countPicked() {
-  const b = document.querySelector('#st-rest [data-st=approve]'); if (!b) return;
-  const n = document.querySelectorAll('#st-rest [data-pick]:checked').length;
-  b.textContent = `Approve ${n}`; b.disabled = !n;
+  const b = document.querySelector('#st-rest [data-st=send]'); if (!b) return;
+  const n = startTicked().length;
+  b.textContent = n ? `Send to ${n}` : 'Tick someone to send'; b.disabled = !n;
 }
 async function startClick(ev) {
-  if (ev.target.dataset.pick) return countPicked();
+  if (ev.target.dataset.lead) return countPicked();
   const b = ev.target.closest('[data-st]'); if (!b || b.disabled) return;
   if (b.dataset.st === 'messages') return navigateTo('messages');
-  let r;
   b.disabled = true;
-  if (b.dataset.st === 'name') {
-    const name = stEl('st-name').value.trim();
-    if (!name) { b.disabled = false; return showToast('error', '⚠️', 'Type your name first.'); }
-    r = await apiFetch('/api/outreach/settings', { method: 'PUT', body: JSON.stringify({ name }) }).catch(() => null);
-  } else {
-    const items = [...document.querySelectorAll('#st-rest [data-pick]:checked')].map(c => startData.queue[c.dataset.pick]).map(x => ({ lead_id: x.lead_id, message: x.message }));
-    r = await apiFetch('/api/outreach/approve', { method: 'POST', body: JSON.stringify({ items }) }).catch(() => null);
-  }
-  if (!r || !r.ok) showToast('error', '⚠️', (r && (await r.json().catch(() => ({}))).error) || 'Could not save that. Check your connection.');
-  loadStart();
+  const sent = await sendTo(startTicked(), stEl('st-name'));
+  await loadStart();
+  if (sent) stEl('st-sending').scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
+// Keep "waiting to go out" true while the laptop is sending.
+setInterval(() => { if (state.currentPage === 'start' && startOpened && !document.hidden && startData && startData.sending.approved && !document.querySelector('#st-rest details[open]')) loadStart(); }, 30000);
 
 // ─── Messages (owner only) ──────────────────────────────────────────────────
 // The app writes each message; "Allow" opens the chat with it filled in and
@@ -2466,11 +2537,11 @@ function renderMessages() {
   const btn = (label, state, cls = '') => `<button class="msg-b ${cls}" data-mark="${state}">${label}</button>`;
   const sendCard = (x, state, note) => `<div class="msg-card" data-lead="${e(x.lead_id && state === 'sent' ? x.lead_id : '')}" data-phone="${e(x.phone)}">
       <div class="msg-name">${e(x.name)}</div>
-      <div class="msg-dim">+${e(x.phone)}${x.city ? ' · ' + e(x.city) : ''}${note ? ' · ' + note : ''}</div>${x.checked ? `<div class="msg-tag">✓ Checked by Claude · ${x.score}/10</div>${x.why ? `<div class="msg-dim" dir="auto">${e(x.why)}</div>` : ''}` : ''}
+      <div class="msg-dim">+${e(x.phone)}${x.city ? ' · ' + e(x.city) : ''}${note ? ' · ' + note : ''}</div>${x.checked ? `<div class="msg-tag">✓ Checked by Claude · ${x.score}/10</div>${x.why ? `<div class="msg-dim" dir="auto">${e(x.why)}</div>` : ''}` : ''}${x.concern ? `<div class="st-warn">⚠️ ${e(x.concern)}. Check it on Google first.</div>` : ''}
       <textarea dir="auto" aria-label="Message" maxlength="1500" data-kind="${x.personal ? 'personal' : state === 'sent' ? 'pitch' : 'offer'}">${e(x.message)}</textarea>
       <div class="msg-dim msg-note" role="status" style="margin-bottom:10px;">${x.personal ? 'Written for this business. Changes stay on this one.' : "Change it here and it's remembered for every business."}</div>
       <a class="msg-b go" target="_blank" rel="noopener" data-mark="${state}" href="${e(chatLink(x.phone, x.message))}">✓ Allow: open in WhatsApp</a>
-      <button class="msg-b claude" data-approve>Let Claude send this one</button>
+      <button class="msg-b claude" data-approve>Send it for me</button>
       <div class="msg-row">${state === 'sent' ? btn('Skip', 'skipped') : ''}${btn('Never contact', 'stopped', 'no')}</div></div>`;
   const talkCard = (x, buttons) => `<div class="msg-card" data-phone="${e(x.phone)}"><div class="msg-name">${e(x.name)}</div><div class="msg-dim">+${e(x.phone)}</div>${x.note ? `<div class="msg-dim" dir="auto">${e(x.note)}</div>` : ''}
       <div class="msg-row"><a class="msg-b" target="_blank" rel="noopener" href="${chatLink(e(x.phone))}">Open chat</a>${x.sample ? `<a class="msg-b" target="_blank" rel="noopener" href="/s/${e(x.sample)}">Open sample site</a>` : `<button class="msg-b" onclick="copySamplePrompt('${e(x.lead_id)}')">Copy sample prompt</button>`}${buttons}${btn('Stop messaging', 'stopped', 'no')}</div></div>`;
@@ -2482,11 +2553,11 @@ function renderMessages() {
     h.push(`<div class="msg-card"><div class="msg-name">What name should the messages use?</div><input id="msg-name" maxlength="80" placeholder="Your name" dir="auto"><button class="msg-b go" onclick="saveMessageSettings()">Save name</button></div>`);
   } else {
     const sd = d.sending;
-    if (sd.paused) h.push(`<div class="msg-card msg-warn"><div class="msg-name">Claude's sending is paused</div><p class="msg-dim">${e(sd.paused)}${/warning/i.test(sd.paused) ? ' Wait at least a few days before sending again.' : ''}</p><button class="msg-b" data-pause="0">Resume sending</button></div>`);
-    if (d.unfinished.length) h.push('<div class="msg-h">DID THIS ONE SEND?</div>', ...d.unfinished.map(x => `<div class="msg-card msg-warn" data-phone="${e(x.phone)}"><div class="msg-name">${e(x.name)}</div><div class="msg-dim">Claude started this message but hasn't confirmed it. If Claude isn't sending right now, check the chat.</div>
+    if (sd.paused) h.push(`<div class="msg-card msg-warn"><div class="msg-name">Sending is paused</div><p class="msg-dim">${e(sd.paused)}${/warning/i.test(sd.paused) ? ' Wait at least a few days before sending again.' : ''}</p><button class="msg-b" data-pause="0">Resume sending</button></div>`);
+    if (d.unfinished.length) h.push('<div class="msg-h">DID THIS ONE SEND?</div>', ...d.unfinished.map(x => `<div class="msg-card msg-warn" data-phone="${e(x.phone)}"><div class="msg-name">${e(x.name)}</div><div class="msg-dim">This message was started but not confirmed. If nothing is sending right now, check the chat.</div>
       <div class="msg-row"><a class="msg-b" target="_blank" rel="noopener" href="${chatLink(e(x.phone))}">Open chat</a><button class="msg-b yes" data-settle="1">It was sent</button><button class="msg-b" data-settle="0">It wasn't sent</button></div></div>`));
     if (d.readyToPay.length) h.push('<div class="msg-h">READY TO PAY</div>', ...d.readyToPay.map(x => talkCard(x, btn('They paid', 'won', 'yes'))));
-    if (d.approved.length) h.push(`<details class="msg-card"><summary>${d.approved.length} approved for Claude to send</summary><p class="msg-dim">Claude can send ${sd.left} more in the next 24 hours (limit ${sd.limit}). Ask Claude on your laptop to send them.</p>
+    if (d.approved.length) h.push(`<details class="msg-card"><summary>${d.approved.length} waiting to go out</summary><p class="msg-dim">${sd.left} more can go out in the next 24 hours (limit ${sd.limit}). Your laptop sends them by itself.</p>
       ${d.approved.map(x => `<div class="msg-card" data-phone="${e(x.phone)}"><div class="msg-name">${e(x.name)}</div><div class="msg-pre" dir="auto">${e(x.message)}</div>${btn('Take back', 'unapprove', 'no')}</div>`).join('')}
       ${sd.paused ? '' : '<button class="msg-b" data-pause="1">Pause all sending</button>'}</details>`);
     if (d.counts.today >= sd.limit) h.push(`<div class="msg-card msg-dim">You have sent ${d.counts.today} today. Sending more raises the chance of your number being blocked. Tomorrow is safer.</div>`);
@@ -2494,20 +2565,19 @@ function renderMessages() {
     if (d.offers.length) h.push('<div class="msg-h">MARKETING OFFER</div>', ...d.offers.map(x => sendCard(x, 'offer_sent', 'last message to them')));
     h.push(`<div class="msg-h">NEXT TO MESSAGE${d.queueTotal ? ' · ' + d.queueTotal + ' waiting' : ''}</div>`);
     h.push(first ? sendCard(first, 'sent', 'No website found') : '<div class="msg-card msg-dim">Nobody left to message. Run a new search and businesses without a website will show up here.</div>');
-    h.push(`<div class="msg-card"><div class="msg-name">Messages Claude may send a day</div><div class="msg-row" style="grid-template-columns:repeat(3,1fr);">${[10, 20, 30].map(n => `<button class="msg-b${sd.limit === n ? ' go' : ''}" aria-pressed="${sd.limit === n}" data-limit="${n}">${n}</button>`).join('')}</div><p class="msg-dim" style="margin:10px 0 0;">Start with 10. The more you send to people who don't know you, the more likely WhatsApp blocks your number.</p></div>`);
+    h.push(`<div class="msg-card"><div class="msg-name">Messages a day</div><div class="msg-row" style="grid-template-columns:repeat(3,1fr);">${[10, 20, 30].map(n => `<button class="msg-b${sd.limit === n ? ' go' : ''}" aria-pressed="${sd.limit === n}" data-limit="${n}">${n}</button>`).join('')}</div><p class="msg-dim" style="margin:10px 0 0;">Start with 10. The more you send to people who don't know you, the more likely WhatsApp blocks your number.</p></div>`);
     const batch = d.queue.slice(0, Math.max(0, sd.limit - d.approved.length));
-    if (batch.length > 1) h.push(`<details class="msg-card" id="msg-batch"><summary>Approve today's list for Claude (${batch.length})</summary><p class="msg-dim">Claude sends exactly this text. Untick any business you don't want.</p>
-      <button class="msg-b claude" data-approve-all style="margin-bottom:12px;">Approve the ticked ones</button>
-      ${batch.map((x, i) => `<div class="msg-card"><label style="display:flex;gap:12px;align-items:center;min-height:44px;"><input type="checkbox" data-pick="${i}" checked style="width:22px;height:22px;margin:0;flex:none;"><span class="msg-name">${e(x.name)}</span></label>${x.checked ? `<div class="msg-tag">✓ Checked by Claude · ${x.score}/10</div>` : '<div class="msg-dim">Not checked by Claude yet</div>'}<div class="msg-pre" dir="auto">${e(x.message)}</div></div>`).join('')}
-      <button class="msg-b claude" data-approve-all>Approve the ticked ones</button></details>`);
+    if (batch.length > 1) h.push(`<details class="msg-card" id="msg-batch"><summary>Send today's list (${batch.length})</summary><p class="msg-dim">Exactly this text is sent. Untick any business you don't want.</p>
+      <button class="msg-b claude" data-approve-all style="margin-bottom:12px;">Send to the ticked ones</button>
+      ${batch.map((x, i) => `<div class="msg-card"><label style="display:flex;gap:12px;align-items:center;min-height:44px;"><input type="checkbox" data-pick="${i}" ${x.concern ? '' : 'checked'} style="width:22px;height:22px;margin:0;flex:none;"><span class="msg-name">${e(x.name)}</span></label>${x.checked ? `<div class="msg-tag">✓ Checked by Claude · ${x.score}/10</div>` : '<div class="msg-dim">Not checked by Claude yet</div>'}${x.concern ? `<div class="st-warn">⚠️ ${e(x.concern)}. Check it on Google first.</div>` : ''}<div class="msg-pre" dir="auto">${e(x.message)}</div></div>`).join('')}
+      <button class="msg-b claude" data-approve-all>Send to the ticked ones</button></details>`);
     if (d.landline) h.push(`<div class="msg-dim">${d.landline} more only have a landline or hotline, so they are not shown here. You can call them from All Leads.</div>`);
     if (d.awaiting.length) h.push('<div class="msg-h">WAITING FOR A REPLY</div>', ...d.awaiting.map(x => {
       const offer = x.state === 'offer_sent';
       return `<div class="msg-card" data-phone="${e(x.phone)}"><div class="msg-name">${e(x.name)}</div><div class="msg-dim">${offer ? 'Marketing offer sent' : 'Messaged'} ${new Date(offer ? x.offer_sent_at : x.sent_at).toLocaleDateString()}. What did they say?</div>
       <div class="msg-row">${btn('Interested', 'interested', 'yes')}${btn('Ready to pay', 'ready_to_pay', 'yes')}${offer ? '' : btn('No website needed', 'offer_ready')}${btn('No reply', 'no_reply')}${btn('Stop messaging', 'stopped', 'no')}${btn("I didn't send it", 'undo')}</div></div>`; }));
-    h.push(`<details class="msg-card" style="margin-top:22px;"><summary>Backup sender for your laptop (free)</summary><p class="msg-dim">Sends your approved messages from your own WhatsApp if Claude can't. Uses no Claude usage. Don't run it while Claude is sending.</p>
-      <a class="msg-b" href="/api/outreach/sender/download">Download it</a>
-      <ol class="msg-dim" style="padding-left:20px;"><li>Right-click the downloaded file and choose Extract All.</li><li>In Chrome open <b>chrome://extensions</b> and turn on Developer mode (top right).</li><li>Click Load unpacked and pick the <b>leadhunter-sender</b> folder.</li><li>Open web.whatsapp.com and link your phone.</li><li>Reload this page, go to <b>Start</b> and press Start sending.</li></ol></details>`);
+    h.push(`<details class="msg-card" style="margin-top:22px;"><summary>Sender for your laptop (free)</summary><p class="msg-dim">Sends what you approved from your own WhatsApp, by itself, between 9 AM and 9 PM. Uses no Claude usage.</p>
+      ${SENDER_STEPS}</details>`);
     h.push(`<details class="msg-card" style="margin-top:22px;"><summary>Change my name and messages</summary><p class="msg-dim">{me} becomes your name and {business} becomes theirs. Empty a box to get the original back.</p>
       <label class="msg-dim">Your name<input id="msg-name" maxlength="80" dir="auto" value="${e(s.name)}"></label>
       <label class="msg-dim">Your prices, delivery time and what's included (Claude uses these to suggest answers to you)<textarea dir="auto" id="msg-facts" maxlength="1500">${e(s.facts)}</textarea></label>
@@ -3316,6 +3386,22 @@ function buildLeadCard(lead) {
 // ============================================================
 //  LEADS TABLE
 // ============================================================
+// Ticked businesses (owner only). A filter or search drops the ticks it hides, so
+// nobody off the screen gets a message.
+const pickedLeads = new Set(); let shownLeads = [];
+function paintPicked() {
+  const on = new Set(shownLeads); [...pickedLeads].forEach(id => { if (!on.has(id)) pickedLeads.delete(id); });
+  const n = pickedLeads.size, b = document.getElementById('pick-send');
+  b.disabled = !n; b.textContent = n ? `Send WhatsApp to ${n}` : 'Send WhatsApp';
+  document.getElementById('pick-all').textContent = n && n === shownLeads.length ? 'Unselect all' : `Select all ${shownLeads.length}`;
+}
+function pickLead(c) { if (c.checked) pickedLeads.add(c.dataset.pickLead); else pickedLeads.delete(c.dataset.pickLead); paintPicked(); }
+function pickAllLeads() {
+  const all = pickedLeads.size === shownLeads.length; pickedLeads.clear();
+  if (!all) shownLeads.forEach(id => pickedLeads.add(id));
+  document.querySelectorAll('[data-pick-lead]').forEach(c => { c.checked = !all; }); paintPicked();
+}
+
 function renderLeadsTable() {
   const tbody = document.getElementById('leads-tbody');
   const empty = document.getElementById('leads-empty');
@@ -3343,6 +3429,8 @@ function renderLeadsTable() {
   }
 
   document.getElementById('all-leads-sub').textContent = `${state.allLeads.length} total leads`;
+  shownLeads = leads.map(l => l.id || l._id);
+  paintPicked();
   updateBadge();
 
   if (leads.length === 0) {
@@ -3363,6 +3451,7 @@ function renderLeadsTable() {
     const tr = document.createElement('tr');
     tr.onclick = () => openLeadModal(id);
     tr.innerHTML = `
+      <td class="pick-col" onclick="event.stopPropagation()"><input type="checkbox" data-pick-lead="${escHtml(id)}" ${pickedLeads.has(id) ? 'checked' : ''} onchange="pickLead(this)" aria-label="Select ${escHtml(lead.businessName || lead.name || '')}"></td>
       <td><div class="td-name truncate">${escHtml(lead.businessName || lead.name || '–')}
         <small>${escHtml(lead.category || '')}${lead.city ? ' · ' + escHtml(lead.city) : ''}</small>
       </div></td>
@@ -3588,6 +3677,8 @@ function openLeadModal(id) {
       <div class="section-label">Outreach Message</div>
       <div class="outreach-wrap">
         <textarea id="modal-outreach" rows="4">${escHtml(lead.outreachMessage || lead.message || '')}</textarea>
+        <button class="msg-b go owner-send" type="button" onclick="sendFromModal()" style="margin-top:8px;">Send WhatsApp</button>
+        <div class="msg-dim owner-send" style="margin:6px 0;">Leave the box empty to use your usual message. You see it before anything is sent.</div>
         <div class="outreach-actions">
           <button class="btn btn-ghost btn-sm" onclick="copyOutreach()">📋 Copy</button>
           <span style="font-size:12px;color:var(--text-muted);align-self:center">Edit to customize</span>
@@ -3646,6 +3737,16 @@ function copyOutreach() {
   navigator.clipboard.writeText(txt).then(() => showToast('success', '📋', 'Copied to clipboard!'));
 }
 
+async function sendFromModal() {
+  const id = state.editingLeadId, text = document.getElementById('modal-outreach').value.trim();
+  const lead = state.allLeads.find(l => (l.id || l._id) === id) || {};
+  if (text !== (lead.outreachMessage || '').trim()) {
+    const r = await apiFetch(`/api/leads/${id}`, { method: 'PUT', body: JSON.stringify({ status: lead.status || 'new', notes: document.getElementById('modal-notes').value, outreach_message: text }) }).catch(() => null);
+    if (!r || !r.ok) return showToast('error', '⚠️', 'Could not save the message. Check your connection.');
+    lead.outreachMessage = text;
+  }
+  closeLeadModal(); openSend([id]);
+}
 async function saveLeadChanges() {
   const id = state.editingLeadId;
   if (!id) return;
@@ -5287,6 +5388,7 @@ function applyOwnerUI(isOwner) {
   if (navOwner) navOwner.style.display = isOwner ? '' : 'none';
   document.getElementById('nav-messages').style.display = isOwner ? '' : 'none';
   document.getElementById('nav-start').style.display = isOwner ? '' : 'none';
+  document.body.classList.toggle('is-owner', !!isOwner);
   document.getElementById('version-tick').style.display = isOwner ? '' : 'none';
   checkVersion();
 }

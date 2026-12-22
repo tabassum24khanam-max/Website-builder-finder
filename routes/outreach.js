@@ -10,6 +10,8 @@ const { chatWebLink, SKIP_MS, getRow, allRows, candidates, leadFor, settingsOf, 
 const { sampleFor } = require('../lib/samples');
 
 const QUEUE_SIZE = 30;
+const senderSeen = new Map(); // user → when their laptop's sender last asked for work
+const card = (lead, settings) => ({ lead_id: lead.id, name: lead.name, concern: flow.concern(lead), maps_url: lead.maps_url, message: (lead.outreach_message || '').trim() || fill('pitch', lead, settings) });
 
 const router = express.Router();
 router.use(requireOwner);
@@ -30,8 +32,8 @@ router.get('/', (req, res) => {
     const row = byPhone.get(phone);
     if (row && !(row.state === 'skipped' && now - row.updated_at > SKIP_MS)) continue;
     waiting++;
-    if (queue.length < QUEUE_SIZE) queue.push({ lead_id: lead.id, phone, name: lead.name, category: lead.category, city: lead.city, score: lead.ai_score,
-      checked: !!lead.claude_checked_at, why: lead.claude_checked_at ? lead.ai_reasoning : null, personal: !!(lead.outreach_message || '').trim(), message: (lead.outreach_message || '').trim() || fill('pitch', lead, settings) });
+    if (queue.length < QUEUE_SIZE) queue.push({ ...card(lead, settings), phone, category: lead.category, city: lead.city, score: lead.ai_score,
+      checked: !!lead.claude_checked_at, why: lead.claude_checked_at ? lead.ai_reasoning : null, personal: !!(lead.outreach_message || '').trim() });
   }
   const withSample = r => ({ ...r, sample: (sampleFor(req.user.id, r.lead_id) || {}).slug || null });
   const pick = (...states) => rows.filter(r => states.includes(r.state));
@@ -47,6 +49,7 @@ router.get('/', (req, res) => {
     approved: pick('approved', 'offer_approved'),
     unfinished: pick('sending', 'offer_sending'),
     sending: flow.sendStatus(req.user.id),
+    senderOn: now - (senderSeen.get(req.user.id) || 0) < 3 * 60000,
     counts: {
       today: rows.reduce((n, r) => n + (r.sent_at >= since) + (r.offer_sent_at >= since), 0),
       replied: rows.filter(r => r.replied_at).length,
@@ -93,6 +96,22 @@ router.put('/message', (req, res) => {
   res.json({ success: true });
 });
 
+// Businesses picked by hand in All Leads: what each would get, or why it can't.
+router.post('/preview', (req, res) => {
+  const ids = (Array.isArray(req.body && req.body.lead_ids) ? req.body.lead_ids : []).slice(0, 500);
+  const settings = settingsOf(req.user), items = [], blocked = [], used = new Set();
+  for (const id of ids) {
+    const lead = leadFor.get(String(id), req.user.id);
+    if (!lead) continue;
+    const phone = leadDigits(lead), row = phone && getRow.get(req.user.id, phone);
+    const why = !phone ? 'No mobile number' : lead.website ? 'Has a website' : used.has(phone) ? 'Same number as another one'
+      : row && row.state !== 'skipped' ? (/^approved$|sending$/.test(row.state) ? 'Already waiting to send' : 'Already messaged') : null;
+    if (phone) used.add(phone);
+    if (why) blocked.push({ name: lead.name, why }); else items.push(card(lead, settings));
+  }
+  res.json({ name: settings.name || '', items: items.slice(0, QUEUE_SIZE), more: Math.max(0, items.length - QUEUE_SIZE), blocked });
+});
+
 // "Claude may send this." The page posts the exact text the owner was shown.
 router.post('/approve', (req, res) => {
   const items = Array.isArray(req.body && req.body.items) ? req.body.items.slice(0, QUEUE_SIZE) : [];
@@ -116,6 +135,9 @@ router.post('/pause', (req, res) => { const b = req.body || {}; flow.setPaused(r
 router.get('/sender/download', (req, res) => {
   res.set({ 'Content-Type': 'application/zip', 'Content-Disposition': 'attachment; filename="leadhunter-sender.zip"' }).send(require('../lib/sender-zip').senderZip(require('./oauth').baseUrl(req)));
 });
+// The sender asks this every minute, so what the owner approves on their phone
+// goes out from the laptop without anyone touching it.
+router.get('/sender/ready', (req, res) => { senderSeen.set(req.user.id, Date.now()); res.json({ ready: flow.sendReady(req.user.id) }); });
 router.post('/sender/next', (req, res) => {
   if (allRows.all(req.user.id).some(r => /sending$/.test(r.state))) return res.status(409).json({ error: 'One message was started but not confirmed. Answer "Did this one send?" in LeadHunter first.' });
   const r = flow.startSend(req.user.id);

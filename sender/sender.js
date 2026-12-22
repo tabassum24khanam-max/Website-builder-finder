@@ -59,16 +59,20 @@ async function sendOne(m) {
   throw new Error(`Not sure whether the message to ${m.name} was sent. Look at the chat, then answer "Did this one send?" in LeadHunter.`);
 }
 
+// After a stop or a problem it waits before starting by itself again.
+const hold = minutes => chrome.storage.session.set({ hold: minutes ? Date.now() + minutes * 60000 : 0 });
+
 async function run() {
+  hold(12 * 60); // stays if this tab is closed half way
   running = true; stopping = false; $('start').disabled = true; $('stop').disabled = false;
   chrome.power.requestKeepAwake('display');
   let sent = 0;
   try {
     for (;;) {
-      if (stopping) { say(`Stopped. ${sent} sent.`); break; }
+      if (stopping) { say(`Stopped. ${sent} sent. Press Start when you want it to continue.`); break; }
       let m;
       try { m = await api('/sender/next', {}); }
-      catch (e) { if (sent && [404, 429].includes(e.status)) { say(`Finished. ${sent} sent. ${e.status === 429 ? "That's today's limit." : 'Your list is done.'}`); break; } throw e; }
+      catch (e) { if (sent && [404, 429].includes(e.status)) { say(`Finished. ${sent} sent. ${e.status === 429 ? "That's today's limit." : 'Your list is done.'}`); hold(0); break; } throw e; }
       say(`Sending to ${m.name}…`);
       const r = await sendOne(m);
       if (r === 'stopped') continue;
@@ -76,12 +80,13 @@ async function run() {
       note(r === 'sent' ? `Sent to ${m.name}` : `${m.name} is not on WhatsApp`);
       for (let i = GAP_SECONDS; i > 0 && !stopping; i--) { say(`${sent} sent. Next one in ${i} seconds.`); await wait(SECOND); }
     }
-  } catch (e) { say(e.message); note(`Stopped: ${e.message}`); }
+  } catch (e) { hold(30); say(e.message); note(`Stopped: ${e.message}`); }
   chrome.power.releaseKeepAwake();
   running = false; $('start').disabled = false; $('stop').disabled = true;
 }
 $('start').onclick = run;
 $('stop').onclick = () => { stopping = true; $('stop').disabled = true; say('Stopping…'); };
+chrome.runtime.onMessage.addListener(m => { if (m === 'go' && !running) run(); });
 addEventListener('beforeunload', e => { if (running) e.preventDefault(); });
 
 api('').then(d => {

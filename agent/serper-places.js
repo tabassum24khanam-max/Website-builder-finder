@@ -12,7 +12,7 @@
 
 const {
   serper, withTimeout, haversineKm, normalizeForMatch, cleanUrl, isSocialOrDirectory, extractSocialHandle, tldCountryConflict,
-  bestPhone, pickPhone, normalizePhone, parseFollowers, verifyHandle, getCountryCode, cleanSearchName, trackCost,
+  bestPhone, pickPhone, isTollFreeNumber, normalizePhone, parseFollowers, verifyHandle, getCountryCode, cleanSearchName, trackCost,
   whatsappPhoneFromUrl, arabicNameTokens,
 } = require('./util');
 const { geocodeBest } = require('./osm');
@@ -232,6 +232,9 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
       seen.set(key, true);
       if (p.cid) seen.set('cid:' + p.cid, true);
 
+      // Some listings say they are closed in one of their text fields.
+      const { title, ...facts } = p;
+      if (/(permanently|temporarily) closed|مغلق (نهائي|مؤقت)/i.test(JSON.stringify(facts))) { log(`⏭️  Closed, skipped: ${name}`); continue; }
       if (isChain(name, category)) { log(`⏭️  Chain/listing skipped: ${name}`); continue; }
       const gLabel = p.category || p.type || (Array.isArray(p.types) ? p.types[0] : '');
       if (require('./categories').isOffCategory(category, gLabel, name)) { log(`⏭️  Different type of business skipped: ${name} (${gLabel})`); continue; }
@@ -431,9 +434,8 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
   // Filter radius: tight when we targeted a sub-area (pin / zip / neighbourhood),
   // wider for a whole-city search. Never Infinity now that we always have a centre.
   const targetedArea = !!(lat && lng) || !!zip || !!(neighborhood || resolvedArea);
-  // Small grace (×1.3) over the chosen radius; no 3km floor — a 1km search
-  // must actually mean 1km, or "nearby" quietly becomes the whole district.
-  const filterRadius = targetedArea ? Math.max((radiusKm || 5) * 1.3, 1.2) : 30;
+  // Exactly the chosen radius: "5 km" must never bring back something 7 km away.
+  const filterRadius = targetedArea ? (radiusKm || 5) : 30;
 
   let kept = candidates;
   if (finalCenter) {
@@ -571,8 +573,13 @@ async function enrichBusiness(business, location, country, log, opts = {}) {
     }
   }
 
-  const consensus = pickPhone(phoneCandidates, getCountryCode(country));
-  if (consensus) business.phone = consensus;
+  // The number on the business's own listing stands. Other pages only decide
+  // when the listing has none, or has a call-centre line.
+  const cc = getCountryCode(country);
+  if (!business.phone || isTollFreeNumber(business.phone, cc) || !pickPhone([{ raw: business.phone }], cc)) {
+    const consensus = pickPhone(phoneCandidates, cc);
+    if (consensus) business.phone = consensus;
+  }
 
   if (business.website) log(`🌐 Website: ${business.website}`);
   if (business.phone) log(`📞 Phone: ${business.phone}`);

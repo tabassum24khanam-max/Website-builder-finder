@@ -281,6 +281,8 @@ async function processBusiness(biz, { location, country, no_website_only, aiMode
   let cacheAgeMs = 0;
   let fromCache = false;
   let learned = false;                       // did we actually look this business up (so it is worth caching)?
+  const last9 = p => String(p || '').replace(/\D/g, '').slice(-9);
+  const listed = last9(biz.phone);            // the number on its own listing, before any other page is read
   const hasSite = () => ({ skip: true, reason: `already has a website (${biz.website})` });
   const saveCache = () => {
     if (!learned || fromCache || shouldStop() || biz.enrichFailed) return;
@@ -437,10 +439,12 @@ async function processBusiness(biz, { location, country, no_website_only, aiMode
   }
 
   // 7 — simple, free score: no website + reachable = hottest lead.
-  const aiScore = hasWebsite ? 4 : (phone ? 9 : (ig.handle || tiktok.handle ? 7 : 6));
+  // A number read off some other page may belong to another business.
+  const phoneSource = !phone ? null : listed && last9(phone) === listed ? 'listing' : 'web';
+  const aiScore = hasWebsite ? 4 : (phone ? (phoneSource === 'listing' ? 9 : 6) : (ig.handle || tiktok.handle ? 7 : 6));
   const marketingScore = (ig.handle ? (ig.followers && ig.followers > 5000 ? 6 : 4) : 0) + (tiktok.handle ? 3 : 0) || 2;
   const bits = [hasWebsite ? 'Already has a website' : 'No website — prime candidate to build one'];
-  if (phone) bits.push('reachable by phone');
+  if (phone) bits.push(phoneSource === 'listing' ? 'phone number is on its Google listing' : 'phone number came from another page, so check it first');
   if (ig.handle) bits.push(`on Instagram${ig.followers ? ` (${ig.followers.toLocaleString()} followers)` : ''}`);
   if (tiktok.handle) bits.push('on TikTok');
 
@@ -457,7 +461,7 @@ async function processBusiness(biz, { location, country, no_website_only, aiMode
     email, ownerPhone: null,
     aiScore, marketingScore, aiReasoning: bits.join('; '), outreachMessage: null,
     mapsUrl: biz.mapsUrl, lat: biz.lat, lng: biz.lng, photoUrl: biz.photoUrl || null,
-    possibleWebsite: hasWebsite ? null : possibleWebsite,
+    possibleWebsite: hasWebsite ? null : possibleWebsite, phoneSource,
   };
 }
 
@@ -478,7 +482,7 @@ function toRow(id, searchId, city, category, lead) {
     ai_score: lead.aiScore || 0, marketing_score: lead.marketingScore || 0,
     ai_reasoning: lead.aiReasoning || null, outreach_message: lead.outreachMessage || null,
     maps_url: lead.mapsUrl || null, lat: lead.lat || null, lng: lead.lng || null, photo_url: lead.photoUrl || null,
-    possible_website: lead.possibleWebsite || null,
+    possible_website: lead.possibleWebsite || null, phone_source: lead.phoneSource || null,
   };
 }
 
