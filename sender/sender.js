@@ -88,4 +88,5 @@ api('').then(d => {
   const n = d.sending.approved;
   say(d.sending.paused ? `Sending is paused: ${d.sending.paused}` : n ? `${n} approved. ${d.sending.left} can go out in the next 24 hours.` : 'Nothing is approved yet. Approve messages in LeadHunter, then press Start.');
   $('start').disabled = false;
+  if (location.hash === '#start') { history.replaceState(null, '', location.pathname); if (n && !d.sending.paused) run(); }
 }).catch(e => say(e.message));
