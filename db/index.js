@@ -187,6 +187,14 @@ db.exec(`CREATE TABLE IF NOT EXISTS outreach (
   sent_at INTEGER, offer_sent_at INTEGER, replied_at INTEGER, updated_at INTEGER NOT NULL,
   PRIMARY KEY (user_id, phone)
 )`);
+// What Claude sends is the exact text the owner approved, frozen at approval.
+for (const col of ['message TEXT', 'approved_at INTEGER', 'claimed_at INTEGER', 'note TEXT']) { try { db.exec('ALTER TABLE outreach ADD COLUMN ' + col); } catch (_) {} }
+try { db.exec('ALTER TABLE leads ADD COLUMN claude_checked_at INTEGER'); } catch (_) {} // Claude verified this business
+// Free sample websites, served at /s/<slug>.
+db.exec(`CREATE TABLE IF NOT EXISTS samples (
+  slug TEXT PRIMARY KEY, user_id TEXT NOT NULL, lead_id TEXT NOT NULL, name TEXT NOT NULL, html TEXT NOT NULL,
+  created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, UNIQUE (user_id, lead_id)
+)`);
 for (const col of ["memory_hits INTEGER NOT NULL DEFAULT 0", "saved_credits REAL NOT NULL DEFAULT 0", "mode TEXT", "serper_credits REAL NOT NULL DEFAULT 0", "serper_requests INTEGER NOT NULL DEFAULT 0", "free_searches INTEGER NOT NULL DEFAULT 0",
   "ai_requests INTEGER NOT NULL DEFAULT 0", "ai_tokens INTEGER NOT NULL DEFAULT 0", "cache_hits INTEGER NOT NULL DEFAULT 0", "skipped_free INTEGER NOT NULL DEFAULT 0"]) {
   try { db.exec('ALTER TABLE searches ADD COLUMN ' + col); } catch (_) {}
@@ -518,6 +526,8 @@ const deleteUserCompletely = db.transaction((userId) => {
   db.prepare('DELETE FROM searches WHERE user_id = ?').run(userId);
   db.prepare('DELETE FROM seen_businesses WHERE user_id = ?').run(userId);
   db.prepare('DELETE FROM outreach WHERE user_id = ?').run(userId);
+  db.prepare('DELETE FROM samples WHERE user_id = ?').run(userId);
+  require('../lib/oauth-store').dropAllGrants(userId);
   db.prepare('DELETE FROM sessions WHERE data LIKE ?').run(`%"userId":"${userId}"%`);
   db.prepare('DELETE FROM users WHERE id = ?').run(userId);
 });

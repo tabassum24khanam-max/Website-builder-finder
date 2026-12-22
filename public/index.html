@@ -369,6 +369,10 @@
   .msg-b { display: block; width: 100%; min-height: 44px; border: 0; border-radius: 10px; padding: 11px 6px; text-align: center; font: inherit; font-size: 14px; font-weight: 700; cursor: pointer; background: var(--surface3); color: var(--text); text-decoration: none; }
   .msg-b.go { background: var(--green); color: #06210f; }
   .msg-b.yes { color: #4ade80; } .msg-b.no { color: #ff8a8a; }
+  .msg-b.claude { background: #d97757; color: #1c0d06; margin-top: 8px; }
+  .msg-tag { display: inline-block; font-size: 12px; font-weight: 700; color: #4ade80; margin-top: 4px; }
+  .msg-warn { border-color: #b45309; }
+  .msg-pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.6; margin: 8px 0; }
   .msg-card summary { cursor: pointer; font-weight: 700; min-height: 28px; }
   .btn-xs { padding: 4px 9px; font-size: 11px; }
 
@@ -2047,7 +2051,11 @@
       </div>
 
       <div class="panel">
-        <div class="panel-header"><span class="panel-title">AI usage (DeepSeek / OpenAI)</span>
+        <div class="panel" style="margin-bottom:20px;">
+        <div class="panel-header"><span class="panel-title">Claude connection</span></div>
+        <div id="owner-claude" style="font-size:13.5px;color:var(--text-dim);line-height:1.6;">Loading…</div>
+      </div>
+      <div class="panel-header"><span class="panel-title">AI usage (DeepSeek / OpenAI)</span>
           <button class="btn btn-ghost btn-sm" style="margin-left:auto;" onclick="loadOwnerAIUsage()">↻</button>
         </div>
         <div id="owner-ai-usage" style="font-size:13px;color:var(--text-dim);">Loading…</div>
@@ -2293,11 +2301,14 @@ function renderMessages() {
   const btn = (label, state, cls = '') => `<button class="msg-b ${cls}" data-mark="${state}">${label}</button>`;
   const sendCard = (x, state, note) => `<div class="msg-card" data-lead="${e(x.lead_id && state === 'sent' ? x.lead_id : '')}" data-phone="${e(x.phone)}">
       <div class="msg-name">${e(x.name)}</div>
-      <div class="msg-dim">+${e(x.phone)}${x.city ? ' · ' + e(x.city) : ''}${note ? ' · ' + note : ''}</div>
-      <textarea dir="auto" aria-label="Message" maxlength="1500" data-kind="${state === 'sent' ? 'pitch' : 'offer'}">${e(x.message)}</textarea>
-      <div class="msg-dim msg-note" role="status" style="margin-bottom:10px;">Change it here and it's remembered for every business.</div>
+      <div class="msg-dim">+${e(x.phone)}${x.city ? ' · ' + e(x.city) : ''}${note ? ' · ' + note : ''}</div>${x.checked ? `<div class="msg-tag">✓ Checked by Claude · ${x.score}/10</div>${x.why ? `<div class="msg-dim" dir="auto">${e(x.why)}</div>` : ''}` : ''}
+      <textarea dir="auto" aria-label="Message" maxlength="1500" data-kind="${x.personal ? 'personal' : state === 'sent' ? 'pitch' : 'offer'}">${e(x.message)}</textarea>
+      <div class="msg-dim msg-note" role="status" style="margin-bottom:10px;">${x.personal ? 'Written for this business. Changes stay on this one.' : "Change it here and it's remembered for every business."}</div>
       <a class="msg-b go" target="_blank" rel="noopener" data-mark="${state}" href="${e(chatLink(x.phone, x.message))}">✓ Allow: open in WhatsApp</a>
+      <button class="msg-b claude" data-approve>Let Claude send this one</button>
       <div class="msg-row">${state === 'sent' ? btn('Skip', 'skipped') : ''}${btn('Never contact', 'stopped', 'no')}</div></div>`;
+  const talkCard = (x, buttons) => `<div class="msg-card" data-phone="${e(x.phone)}"><div class="msg-name">${e(x.name)}</div><div class="msg-dim">+${e(x.phone)}</div>${x.note ? `<div class="msg-dim" dir="auto">${e(x.note)}</div>` : ''}
+      <div class="msg-row"><a class="msg-b" target="_blank" rel="noopener" href="${chatLink(e(x.phone))}">Open chat</a>${x.sample ? `<a class="msg-b" target="_blank" rel="noopener" href="/s/${e(x.sample)}">Open sample site</a>` : `<button class="msg-b" onclick="copySamplePrompt('${e(x.lead_id)}')">Copy sample prompt</button>`}${buttons}${btn('Stop messaging', 'stopped', 'no')}</div></div>`;
   const tpl = (k, label) => `<label class="msg-dim">${label}<textarea dir="auto" id="msg-${k}">${e(s[k])}</textarea></label>`;
   const first = d.queue[0];
   const h = [];
@@ -2305,19 +2316,31 @@ function renderMessages() {
   if (!s.name) {
     h.push(`<div class="msg-card"><div class="msg-name">What name should the messages use?</div><input id="msg-name" maxlength="80" placeholder="Your name" dir="auto"><button class="msg-b go" onclick="saveMessageSettings()">Save name</button></div>`);
   } else {
+    const sd = d.sending;
+    if (sd.paused) h.push(`<div class="msg-card msg-warn"><div class="msg-name">Claude's sending is paused</div><p class="msg-dim">${e(sd.paused)}${/warning/i.test(sd.paused) ? ' Wait at least a few days before sending again.' : ''}</p><button class="msg-b" data-pause="0">Resume sending</button></div>`);
+    if (d.unfinished.length) h.push('<div class="msg-h">DID THIS ONE SEND?</div>', ...d.unfinished.map(x => `<div class="msg-card msg-warn" data-phone="${e(x.phone)}"><div class="msg-name">${e(x.name)}</div><div class="msg-dim">Claude started this message but hasn't confirmed it. If Claude isn't sending right now, check the chat.</div>
+      <div class="msg-row"><a class="msg-b" target="_blank" rel="noopener" href="${chatLink(e(x.phone))}">Open chat</a><button class="msg-b yes" data-settle="1">It was sent</button><button class="msg-b" data-settle="0">It wasn't sent</button></div></div>`));
+    if (d.readyToPay.length) h.push('<div class="msg-h">READY TO PAY</div>', ...d.readyToPay.map(x => talkCard(x, btn('They paid', 'won', 'yes'))));
+    if (d.approved.length) h.push(`<details class="msg-card"><summary>${d.approved.length} approved for Claude to send</summary><p class="msg-dim">Claude can send ${sd.left} more in the next 24 hours (limit ${sd.limit}). Ask Claude on your laptop to send them.</p>
+      ${d.approved.map(x => `<div class="msg-card" data-phone="${e(x.phone)}"><div class="msg-name">${e(x.name)}</div><div class="msg-pre" dir="auto">${e(x.message)}</div>${btn('Take back', 'unapprove', 'no')}</div>`).join('')}
+      ${sd.paused ? '' : '<button class="msg-b" data-pause="1">Pause all sending</button>'}</details>`);
     if (d.counts.today >= 15) h.push('<div class="msg-card msg-dim">You have sent 15 or more today. Sending more raises the chance of your number being blocked. Tomorrow is safer.</div>');
-    if (d.interested.length) h.push('<div class="msg-h">INTERESTED</div>', ...d.interested.map(x => `<div class="msg-card" data-phone="${e(x.phone)}"><div class="msg-name">${e(x.name)}</div><div class="msg-dim">+${e(x.phone)}</div>
-      <div class="msg-row"><a class="msg-b" target="_blank" rel="noopener" href="${chatLink(e(x.phone))}">Open chat</a><button class="msg-b" onclick="copySamplePrompt('${e(x.lead_id)}')">Copy sample prompt</button>${btn('They paid', 'won', 'yes')}${btn('Stop messaging', 'stopped', 'no')}</div></div>`));
+    if (d.interested.length) h.push('<div class="msg-h">INTERESTED</div>', ...d.interested.map(x => talkCard(x, btn('Ready to pay', 'ready_to_pay', 'yes') + btn('They paid', 'won', 'yes'))));
     if (d.offers.length) h.push('<div class="msg-h">MARKETING OFFER</div>', ...d.offers.map(x => sendCard(x, 'offer_sent', 'last message to them')));
     h.push(`<div class="msg-h">NEXT TO MESSAGE${d.queueTotal ? ' · ' + d.queueTotal + ' waiting' : ''}</div>`);
     h.push(first ? sendCard(first, 'sent', 'No website found') : '<div class="msg-card msg-dim">Nobody left to message. Run a new search and businesses without a website will show up here.</div>');
+    const batch = d.queue.slice(0, Math.max(0, sd.limit - d.approved.length));
+    if (batch.length > 1) h.push(`<details class="msg-card" id="msg-batch"><summary>Approve several for Claude</summary><p class="msg-dim">Read each one and untick any you don't want. Claude sends exactly this text.</p>
+      ${batch.map((x, i) => `<div class="msg-card"><label style="display:flex;gap:12px;align-items:center;min-height:44px;"><input type="checkbox" data-pick="${i}" checked style="width:22px;height:22px;margin:0;flex:none;"><span class="msg-name">${e(x.name)}</span></label>${x.checked ? `<div class="msg-tag">✓ Checked by Claude · ${x.score}/10</div>` : '<div class="msg-dim">Not checked by Claude yet</div>'}<div class="msg-pre" dir="auto">${e(x.message)}</div></div>`).join('')}
+      <button class="msg-b claude" data-approve-all>Approve the ticked ones</button></details>`);
     if (d.landline) h.push(`<div class="msg-dim">${d.landline} more only have a landline or hotline, so they are not shown here. You can call them from All Leads.</div>`);
     if (d.awaiting.length) h.push('<div class="msg-h">WAITING FOR A REPLY</div>', ...d.awaiting.map(x => {
       const offer = x.state === 'offer_sent';
       return `<div class="msg-card" data-phone="${e(x.phone)}"><div class="msg-name">${e(x.name)}</div><div class="msg-dim">${offer ? 'Marketing offer sent' : 'Messaged'} ${new Date(offer ? x.offer_sent_at : x.sent_at).toLocaleDateString()}. What did they say?</div>
-      <div class="msg-row">${btn('Interested', 'interested', 'yes')}${offer ? '' : btn('No website needed', 'offer_ready')}${btn('No reply', 'no_reply')}${btn('Stop messaging', 'stopped', 'no')}${btn("I didn't send it", 'undo')}</div></div>`; }));
+      <div class="msg-row">${btn('Interested', 'interested', 'yes')}${btn('Ready to pay', 'ready_to_pay', 'yes')}${offer ? '' : btn('No website needed', 'offer_ready')}${btn('No reply', 'no_reply')}${btn('Stop messaging', 'stopped', 'no')}${btn("I didn't send it", 'undo')}</div></div>`; }));
     h.push(`<details class="msg-card" style="margin-top:22px;"><summary>Change my name and messages</summary><p class="msg-dim">{me} becomes your name and {business} becomes theirs. Empty a box to get the original back.</p>
       <label class="msg-dim">Your name<input id="msg-name" maxlength="80" dir="auto" value="${e(s.name)}"></label>
+      <label class="msg-dim">What Claude may tell people (prices, delivery time, what's included)<textarea dir="auto" id="msg-facts" maxlength="1500">${e(s.facts)}</textarea></label>
       ${tpl('pitch_ar', 'First message, Arabic')}${tpl('offer_ar', 'Marketing offer, Arabic')}${tpl('pitch_en', 'First message, English')}${tpl('offer_en', 'Marketing offer, English')}
       <button class="msg-b go" onclick="saveMessageSettings()">Save</button></details>`);
   }
@@ -2326,7 +2349,7 @@ function renderMessages() {
 
 async function saveMessageSettings() {
   const body = {};
-  for (const k of ['name', 'pitch_ar', 'offer_ar', 'pitch_en', 'offer_en']) { const el = document.getElementById('msg-' + k); if (el) body[k] = el.value; }
+  for (const k of ['name', 'facts', 'pitch_ar', 'offer_ar', 'pitch_en', 'offer_en']) { const el = document.getElementById('msg-' + k); if (el) body[k] = el.value; }
   if (!body.name.trim()) return showToast('error', '⚠️', 'Type your name first.');
   const r = await apiFetch('/api/outreach/settings', { method: 'PUT', body: JSON.stringify(body) }).catch(() => null);
   if (!r || !r.ok) return showToast('error', '⚠️', 'Could not save. Try again.');
@@ -2352,6 +2375,13 @@ function rememberMessage(card) {
   if (!text.trim()) { note.textContent = 'An empty message is not saved.'; return msgSaving; }
   ta.dataset.saved = text;
   msgSaving = msgSaving.then(async () => {
+    if (ta.dataset.kind === 'personal') {
+      const r = await apiFetch('/api/outreach/message', { method: 'PUT', keepalive: true, body: JSON.stringify({ lead_id: card.dataset.lead, text }) }).catch(() => null);
+      if (!r || !r.ok) { delete ta.dataset.saved; note.textContent = 'Not saved. Check your connection.'; return; }
+      note.textContent = '✓ Saved for this business.';
+      const x = msgData.queue.find(q => q.lead_id === card.dataset.lead); if (x) x.message = text;
+      return;
+    }
     const r = await apiFetch('/api/outreach/template', { method: 'PUT', keepalive: true, body: JSON.stringify({ kind: ta.dataset.kind, text, lead_id: card.dataset.lead || undefined, phone: card.dataset.phone }) }).catch(() => null);
     if (!r || !r.ok) { delete ta.dataset.saved; note.textContent = 'Not saved. Check your connection.'; showToast('error', '⚠️', 'Your message was not saved.'); return; }
     const d = await r.json();
@@ -2369,6 +2399,27 @@ document.getElementById('msg-root').addEventListener('input', (ev) => {
   clearTimeout(msgTimer); msgTimer = setTimeout(() => rememberMessage(card), 900);
 });
 document.getElementById('msg-root').addEventListener('change', (ev) => { if (ev.target.dataset.kind) rememberMessage(ev.target.closest('.msg-card')); });
+// Everything about Claude sending: approve, take back a half-finished one, pause.
+document.getElementById('msg-root').addEventListener('click', async (ev) => {
+  const b = ev.target.closest('[data-approve],[data-approve-all],[data-settle],[data-pause]'); if (!b || b.disabled) return;
+  const card = b.closest('.msg-card'), dt = b.dataset;
+  let url = 'approve', body;
+  if ('approve' in dt) {
+    const fillIn = { '{me}': msgData.settings.name, '{business}': card.querySelector('.msg-name').textContent };
+    body = { items: [{ lead_id: card.dataset.lead || undefined, phone: card.dataset.phone, message: card.querySelector('textarea').value.replace(/\{(me|business)\}/g, (m) => fillIn[m]) }] };
+  } else if ('approveAll' in dt) {
+    body = { items: [...document.querySelectorAll('#msg-batch [data-pick]:checked')].map(c => msgData.queue[c.dataset.pick]).map(x => ({ lead_id: x.lead_id, message: x.message })) };
+    if (!body.items.length) return showToast('error', '⚠️', 'Tick at least one business.');
+  } else if ('settle' in dt) { url = 'settle'; body = { phone: card.dataset.phone, sent: dt.settle === '1' }; }
+  else { url = 'pause'; body = { paused: dt.pause === '1' }; }
+  b.disabled = true;
+  if ('approve' in dt) await rememberMessage(card);
+  const r = await apiFetch('/api/outreach/' + url, { method: 'POST', body: JSON.stringify(body) }).catch(() => null);
+  const d = r ? await r.json().catch(() => ({})) : {};
+  if (!r || !r.ok) showToast('error', '⚠️', d.error || 'Could not save that. Check your connection.');
+  else if (url === 'approve') showToast('success', '✓', `${d.approved} approved for Claude to send`);
+  loadMessages();
+});
 document.getElementById('msg-root').addEventListener('click', async (ev) => {
   const b = ev.target.closest('[data-mark]'); if (!b) return;
   const card = b.closest('.msg-card'), state = b.dataset.mark;
@@ -3793,6 +3844,7 @@ async function loadOwnerData() {
 
   loadOwnerMessages();
   loadOwnerAudit();
+  loadOwnerClaude();
   loadOwnerAIUsage();
 
   apiFetch('/api/owner/billing-health').then(r => r.json()).then(renderOwnerHealth).catch(e => {
@@ -3965,6 +4017,24 @@ function loadOwnerAudit() {
 }
 
 const AI_FEATURE_LABELS = { 'extract': '🧾 Reading lookup results', 'phone-hunt': '📞 Phone hunting', 'deep-research': '🤖 AI Deep Research', 'query-variants': '🧠 Search wording', other: 'Other' };
+// The private Claude connection: its address, and who is connected.
+async function loadOwnerClaude() {
+  const el = document.getElementById('owner-claude');
+  const r = await apiFetch('/api/claude/connections').catch(() => null);
+  if (!r || !r.ok) { el.textContent = 'Could not load this. Tap Refresh to try again.'; return; }
+  const d = await r.json(), when = t => t ? new Date(t).toLocaleString() : 'not yet';
+  el.innerHTML = `<p style="margin:0 0 8px;">Add this address as a custom connector in Claude, then log in with your owner account.</p>
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px;"><code style="overflow-wrap:anywhere;color:var(--text);">${escHtml(d.url)}</code><button class="btn btn-ghost btn-sm" data-copy-url>Copy</button></div>
+    ${d.connections.length ? d.connections.map(c => `<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:10px 12px;background:var(--surface2);border-radius:var(--radius);margin-bottom:6px;"><span><strong style="color:var(--text);">${escHtml(c.client_name)}</strong><br>Last used: ${escHtml(when(c.last_used_at))}</span><button class="btn btn-ghost btn-sm" data-disconnect="${escHtml(c.id)}">Disconnect</button></div>`).join('') : 'Nothing is connected.'}`;
+  el.querySelector('[data-copy-url]').onclick = () => navigator.clipboard.writeText(d.url).then(() => showToast('success', '✓', 'Copied'), () => showToast('error', '⚠️', 'Could not copy. Select the address by hand.'));
+  el.querySelectorAll('[data-disconnect]').forEach(b => { b.onclick = async () => {
+    if (!confirm('Disconnect Claude from this app?')) return;
+    const x = await apiFetch('/api/claude/connections/' + b.dataset.disconnect, { method: 'DELETE' }).catch(() => null);
+    if (!x || !x.ok) showToast('error', '⚠️', 'Could not disconnect. Try again.');
+    loadOwnerClaude();
+  }; });
+}
+
 function loadOwnerAIUsage() {
   const el = document.getElementById('owner-ai-usage');
   if (!el) return;

@@ -76,6 +76,9 @@ app.set('trust proxy', 1);
 
 const sessionStore = new SqliteSessionStore();
 
+// Private Claude connection. Before the general body parser: it checks the
+// token first, and sample websites need a larger limit.
+app.use('/mcp', require('./routes/mcp')((data, userId) => broadcast(data, userId)));
 app.use(express.json({ limit: '200kb' }));
 const ownerExempt = (r) => (r.user && !isOwnerEmail(r.user.email) ? r.user.id : null);
 const searchLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 40, keyFn: ownerExempt, message: 'You are searching very fast — please wait a little before starting another search.' });
@@ -102,6 +105,8 @@ app.use('/api/auth', authRouter);
 app.use('/api/billing', billingRouter);
 app.use('/api/owner', ownerRouter);
 app.use('/api/outreach', require('./routes/outreach'));
+app.use(require('./routes/oauth').router);
+app.use('/s', require('./routes/samples'));
 app.use(express.static(path.join(__dirname, 'public')));
 
 // ─── WebSocket broadcast helpers ────────────────────────────────────────────
@@ -714,6 +719,7 @@ function bootstrapOwner() {
   } else if (applied !== fingerprint) {
     q.updateUserCredentials.run({ id: existing.id, email, password_hash: bcrypt.hashSync(password, 12) });
     q.deleteSessionsForUser.run(`%"userId":"${existing.id}"%`);
+    require('./lib/oauth-store').dropAllGrants(existing.id);
     console.log(`  ✅ Owner password applied from OWNER_PASSWORD: ${email}\n`);
   }
   try { fs.writeFileSync(fpFile, fingerprint, { mode: 0o600 }); } catch (e) { console.error('Could not save owner fingerprint:', e.message); }

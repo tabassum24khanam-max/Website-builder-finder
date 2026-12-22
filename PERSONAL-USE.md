@@ -1,3 +1,7 @@
+> **Newer and better:** connect Claude to the live app instead (Owner page →
+> "Claude connection"). The setup below is the older local version with its own
+> separate database, so it does not show your live leads.
+
 # Using LeadHunter for yourself, with Claude Code as the brain (free)
 
 No AI bill. You talk to Claude Code, and Claude Code drives the app: it runs

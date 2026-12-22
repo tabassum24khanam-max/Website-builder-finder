@@ -190,6 +190,7 @@ router.post('/reset', resetLimiter, async (req, res) => {
   // Sign out every other device — if the reset was needed because the account
   // was compromised, old sessions must not survive it.
   q.deleteSessionsForUser.run(`%"userId":"${row.user_id}"%`);
+  require('../lib/oauth-store').dropAllGrants(row.user_id); // Claude must be connected again too
   res.json({ success: true });
 });
 

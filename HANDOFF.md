@@ -73,8 +73,7 @@ get a real account silently in the background), Starter ($9/mo), and Pro
   don't use those, they're stale.)
 - **Hosting:** Railway, via the `Dockerfile` in this repo. Push to the branch
   above → Railway rebuilds and redeploys automatically (usually 1-2 minutes).
-- **Live URL:** `https://website-builder-finder-nijear.up.railway.app` (the
-  owner will confirm if this has changed).
+- **Live URL:** `https://website-builder-finder-production.up.railway.app`
 - **Database:** SQLite, a single file, via `better-sqlite3`. **This is the
   single biggest operational risk in this project — see "Critical: the
   database" below before doing anything else.**
@@ -449,3 +448,11 @@ follow them to avoid re-introducing already-fixed problems:
 ## Messages page (owner only)
 `routes/outreach.js`, `lib/outreach.js`, table `outreach` (one row per phone number). The app queues leads that have no website and a mobile number and writes the message; **Allow** opens the chat with the text filled in and the owner presses send. Nothing is sent by the server. Reply buttons drive the next step: one marketing offer at most, then done.
 Editing the message on a card saves it as the template for every business (`PUT /api/outreach/template`; the business name and owner name turn back into `{business}` / `{me}`). Arabic and English versions, and the first message and the marketing offer, are remembered separately.
+
+## Claude connection (owner only, Dec 2026)
+The app is now mainly the owner's own tool, run by Claude through a custom connector at `/mcp` on the live site.
+- **Login:** `routes/oauth.js` + `lib/oauth-store.js`. OAuth with PKCE; only claude.ai/claude.com and loopback redirect addresses are accepted, only the owner account can allow it, tokens are stored hashed, and a password change disconnects everything. Owner page → "Claude connection" shows the address and disconnects.
+- **Tools:** `lib/claude-tools.js` (protocol in `routes/mcp.js`). Details need a source; searches return a cost estimate until the owner agrees.
+- **Sending:** `lib/outreach-flow.js` holds every rule. The server never sends. The owner approves exact text on the Messages page (no Claude tool can approve), then Claude types it into the owner's own WhatsApp Web through Claude in Chrome: `start_send` → send → `finish_send`. One at a time, 10 per rolling 24 h (`OUTREACH_DAILY_LIMIT`), and any WhatsApp warning pauses everything. This is against WhatsApp's automation rules and the owner knows the risk; keep the limits, and never add anything meant to hide automation.
+- **Samples:** `/s/<slug>` (`lib/samples.js`), sandboxed away from the owner's login and labelled as a sample.
+- `mcp/leadhunter-mcp.js` / `.mcp.json` is the OLD local connector with its own separate database. It does not see the live leads.
