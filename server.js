@@ -107,6 +107,13 @@ app.use('/api/owner', ownerRouter);
 app.use('/api/outreach', require('./routes/outreach'));
 app.use(require('./routes/oauth').router);
 app.use('/s', require('./routes/samples'));
+// The page carries the version it was built from, so it can tell when the live
+// app has moved on (the tick at the top of the owner's screen).
+const INDEX_HTML = require('fs').readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8');
+const BUILD = (/^[0-9a-f]{7,40}$/i.test(process.env.RAILWAY_GIT_COMMIT_SHA || '') ? process.env.RAILWAY_GIT_COMMIT_SHA : require('crypto').createHash('sha256').update(INDEX_HTML).digest('hex')).slice(0, 7);
+const PAGE = INDEX_HTML.replace('__BUILD__', BUILD);
+app.get(['/', '/index.html'], (req, res) => res.set('Cache-Control', 'no-cache').type('html').send(PAGE));
+app.get('/api/version', (req, res) => res.set('Cache-Control', 'no-store').json({ version: BUILD }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 // ─── WebSocket broadcast helpers ────────────────────────────────────────────

@@ -376,6 +376,8 @@
   .st-row { display: flex; gap: 12px; align-items: flex-start; border-top: 1px solid var(--border); padding: 10px 0; }
   .msg-card .st-row input { width: 22px; height: 22px; margin: 2px 0 0; padding: 0; flex: none; }
   .st-row details { flex: 1; min-width: 0; }
+  #version-tick { text-align: right; font-size: 12.5px; font-weight: 600; color: #4ade80; min-height: 32px; margin-bottom: 8px; }
+  #version-tick button { min-height: 40px; border: 0; border-radius: 10px; padding: 8px 14px; font: inherit; font-weight: 700; cursor: pointer; background: #f59e0b; color: #1c1203; }
   .msg-tag { display: inline-block; font-size: 12px; font-weight: 700; color: #4ade80; margin-top: 4px; }
   .msg-warn { border-color: #b45309; }
   .msg-pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; line-height: 1.6; margin: 8px 0; }
@@ -1656,6 +1658,7 @@
 
   <!-- MAIN CONTENT -->
   <div id="main">
+    <div id="version-tick" role="status" style="display:none;"></div>
 
     <!-- ===== SIMPLE START PAGE (owner only): the whole job on one screen ===== -->
     <div class="page" id="page-start">
@@ -2310,6 +2313,20 @@ function navigateTo(page) {
 document.querySelectorAll('.nav-item').forEach(item => {
   item.addEventListener('click', () => navigateTo(item.dataset.page));
 });
+
+// ─── Version tick (owner only) ──────────────────────────────────────────────
+const MY_VERSION = '__BUILD__';
+async function checkVersion() {
+  const el = document.getElementById('version-tick');
+  if (el.style.display === 'none') return;
+  let live = null;
+  try { live = (await (await fetch('/api/version', { cache: 'no-store' })).json()).version; } catch (_) {}
+  el.style.color = live ? '' : 'var(--text-dim)';
+  if (live && live !== MY_VERSION) el.innerHTML = '<button onclick="location.reload()">New version ready. Tap to update</button>';
+  else el.textContent = live ? `✓ Latest version · ${MY_VERSION}` : 'Could not check the version';
+}
+setInterval(checkVersion, 5 * 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
 
 // ─── Start page (owner only) ────────────────────────────────────────────────
 // The daily job on one screen. It uses the same searches and the same approval
@@ -5270,6 +5287,8 @@ function applyOwnerUI(isOwner) {
   if (navOwner) navOwner.style.display = isOwner ? '' : 'none';
   document.getElementById('nav-messages').style.display = isOwner ? '' : 'none';
   document.getElementById('nav-start').style.display = isOwner ? '' : 'none';
+  document.getElementById('version-tick').style.display = isOwner ? '' : 'none';
+  checkVersion();
 }
 
 // Guests see "Guest session" + Save/Log in links instead of an email, since
