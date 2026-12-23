@@ -2442,11 +2442,16 @@ async function openSend(ids) {
     ${d.more ? `<p class="msg-dim">${d.more} more left out. Send 30 at a time.</p>` : ''}
     ${d.blocked.length ? `<details class="msg-dim" style="margin:10px 0;"${d.items.length ? '' : ' open'}><summary>${d.blocked.length} can't be messaged</summary>${d.blocked.map(x => `<div dir="auto" style="padding:4px 0;">${e(x.name)}: ${e(x.why)}</div>`).join('')}</details>` : ''}
     ${d.items.length && !d.name ? nameField('sd-name') : ''}
-    ${d.items.length ? '<button class="msg-b go" id="sd-go"></button>' : ''}<button class="msg-b" id="sd-close" style="margin-top:8px;">Close</button>`;
+    ${d.items.length ? '<button class="msg-b go" id="sd-go"></button>' : ''}${one && d.items.length && d.name && !d.items[0].message.includes('\uFFFD') ? `<a class="msg-b" id="sd-open" target="_blank" rel="noopener" href="${e(chatLink(d.items[0].phone, d.items[0].message))}" style="margin-top:8px;">Open in WhatsApp now</a><p class="msg-dim" style="margin:6px 0;">No sender needed. The message is already written, you press send in WhatsApp. It is saved here as sent.</p>` : ''}<button class="msg-b" id="sd-close" style="margin-top:8px;">Close</button>`;
   const ticked = () => [...box.querySelectorAll('[data-lead]:checked')].map(c => d.items.find(x => x.lead_id === c.dataset.lead));
   const paint = () => { const b = stEl('sd-go'); if (b) { b.textContent = `Send to ${ticked().length}`; b.disabled = !ticked().length; } };
   box.onchange = paint; paint();
   stEl('sd-close').onclick = () => box.close();
+  if (stEl('sd-open')) stEl('sd-open').onclick = async () => {
+    const r = await apiFetch('/api/outreach/mark', { method: 'POST', keepalive: true, body: JSON.stringify({ state: 'sent', lead_id: d.items[0].lead_id }) }).catch(() => null);
+    if (!r || !r.ok) showToast('error', '⚠️', 'WhatsApp opened, but this was not saved as sent. Check your connection.');
+    box.close(); navigateTo('start');
+  };
   if (stEl('sd-go')) stEl('sd-go').onclick = async () => {
     stEl('sd-go').disabled = true;
     if (!await sendTo(ticked(), stEl('sd-name'))) return paint();

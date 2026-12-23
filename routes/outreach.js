@@ -108,7 +108,7 @@ router.post('/preview', (req, res) => {
     const why = !phone ? 'No mobile number' : lead.website ? 'Has a website' : used.has(phone) ? 'Same number as another one'
       : row && row.state !== 'skipped' ? (/^approved$|sending$/.test(row.state) ? 'Already waiting to send' : 'Already messaged') : null;
     if (phone) used.add(phone);
-    if (why) blocked.push({ name: lead.name, why }); else items.push(card(lead, settings));
+    if (why) blocked.push({ name: lead.name, why }); else items.push({ ...card(lead, settings), phone });
   }
   res.json({ name: settings.name || '', items: items.slice(0, QUEUE_SIZE), more: Math.max(0, items.length - QUEUE_SIZE), blocked });
 });
