@@ -292,7 +292,7 @@
     letter-spacing: 0.5px;
   }
 
-  input[type="text"], input[type="email"], input[type="url"],
+  input[type="text"], input[type="email"], input[type="url"], input[type="password"],
   select, textarea {
     background: var(--surface2);
     border: 1px solid var(--border);
@@ -305,7 +305,7 @@
     transition: border-color 0.15s, box-shadow 0.15s;
     width: 100%;
   }
-  input[type="text"]:focus, input[type="email"]:focus, input[type="url"]:focus,
+  input[type="text"]:focus, input[type="email"]:focus, input[type="url"]:focus, input[type="password"]:focus,
   select:focus, textarea:focus {
     border-color: var(--amber);
     box-shadow: 0 0 0 3px var(--amber-glow);
@@ -1030,7 +1030,7 @@
   /* Pricing modal responsive */
   @media (max-width: 768px) {
     #upgrade-panel { padding: 20px 12px !important; }
-    #upgrade-panel > div { margin-top: 60px !important; }
+    #upgrade-panel h2 { font-size: 22px !important; }
   }
 
   /* PayPal button container styling */
@@ -1483,7 +1483,7 @@
   </div>
 </div>
 <!-- Enhanced pricing modal with feature comparison -->
-<div id="upgrade-panel" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.7);overflow-y:auto;padding:40px 20px;" onclick="if(event.target===this)closeUpgrade();">
+<div id="upgrade-panel" style="display:none;position:fixed;inset:0;z-index:9999;background:var(--bg);overflow-y:auto;padding:40px 20px;" onclick="if(event.target===this)closeUpgrade();">
   <div style="max-width:1000px;margin:0 auto;">
     <!-- Header -->
     <div style="text-align:center;margin-bottom:40px;">
