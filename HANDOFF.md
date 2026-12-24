@@ -463,3 +463,12 @@ The app is now mainly the owner's own tool, run by Claude through a custom conne
 - **Sender add-on v1.2 sends by itself**: asks `/api/outreach/sender/ready` every minute and starts between 9:00 and 21:00 laptop time. After Stop it holds 12 hours, after a problem 30 minutes. "Send now" on Start overrides both. Approvals older than `AUTO_SINCE` (lib/outreach-flow.js) never start it; the owner takes them back or presses "Send now".
 - **Phone numbers**: `leads.phone_source` is `listing` (its own Google listing), `web` (another page, may be someone else's), `checked` (Claude) or NULL (older leads). Anything not confirmed starts unticked. The chosen radius is exact. A closed business is skipped only if the search result says so, which has not been confirmed with real Serper data.
 - **Version tick** at the top (owner only): compares the page with `/api/version` (the deployed commit). To check a deploy, compare that endpoint with the pushed commit.
+
+## Customer version (24 December 2026)
+
+- **New Search** is four questions (kind, where, how far, how many). Everything else is under "More options": closed for customers, open for the owner. No option was removed.
+- While "More options" is closed, typing a new place clears the old country, postcode, street and pin.
+- **Payments in test mode:** unless `PAYPAL_MODE=live`, only the owner account can turn a PayPal payment into a plan (`mayBuy` in `lib/subscription-state.js`). Customers see "Paid plans open soon". Sandbox money is pretend, so otherwise anyone could take Pro for nothing. `/api/config` reports `paymentsOpen` and `paymentsTest`.
+- **Free search ceiling:** all free accounts together get 50 searches a day (UTC). Change it with `FREE_SEARCHES_PER_DAY`. Paid plans and the owner are not affected.
+- Customers never receive search costs or supplier messages (`withCost` and `userBroadcast` in `server.js`).
+- New visitors start on the Efficient search style; Thorough is still there.

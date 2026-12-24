@@ -3,7 +3,7 @@ const { q, db, logAdminAction } = require('../db');
 const { requireAuth } = require('../middleware/auth');
 const { rateLimit } = require('../lib/rate-limit');
 const paypal = require('../agent/paypal-client');
-const { cancelAtPeriodEnd, endNow } = require('../lib/subscription-state');
+const { cancelAtPeriodEnd, endNow, mayBuy } = require('../lib/subscription-state');
 
 const router = express.Router();
 
@@ -77,6 +77,7 @@ async function activateSubscription(user, subscriptionId, ppSub, tier) {
 router.post('/confirm', requireAuth, confirmLimiter, async (req, res) => {
   const subscriptionId = String(req.body.subscriptionId || '');
   if (!subscriptionId) return res.status(400).json({ error: 'subscriptionId required' });
+  if (!mayBuy(req.user)) return res.status(403).json({ error: 'Paid plans are not open yet.' });
 
   let ppSub;
   try {
@@ -177,7 +178,7 @@ router.post('/webhook', async (req, res) => {
       }
       const user = ppSub.custom_id ? q.getUserById.get(ppSub.custom_id) : null;
       const tier = planTierById()[ppSub.plan_id];
-      if (user && tier && !ppSub.plan_overridden && ppSub.status === 'ACTIVE') {
+      if (user && mayBuy(user) && tier && !ppSub.plan_overridden && ppSub.status === 'ACTIVE') {
         await activateSubscription(user, subscriptionId, ppSub, tier);
       }
       return res.json({ received: true });

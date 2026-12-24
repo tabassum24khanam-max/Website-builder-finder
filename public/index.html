@@ -3,7 +3,12 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-<title>LeadHunter AI v2</title>
+<title>LeadHunter AI: find local businesses that need a website</title>
+<meta name="description" content="Search any area and get a list of local businesses with no website, with phone numbers and Instagram. 5 free searches, no sign-up.">
+<meta property="og:title" content="LeadHunter AI: find local businesses that need a website">
+<meta property="og:description" content="Search any area and get a list of local businesses with no website, with phone numbers and Instagram. 5 free searches, no sign-up.">
+<meta name="theme-color" content="#0a0b0d">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>⚡</text></svg>">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -456,8 +461,7 @@
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
     gap: 12px;
-    max-height: 400px;
-    overflow-y: auto;
+    padding-bottom: 2px;
     padding-right: 4px;
   }
 
@@ -991,6 +995,7 @@
   .gps-btn:hover { border-color: var(--amber); background: var(--amber-glow); }
   .location-suggestions { display: none; position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 500; background: var(--surface2); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; box-shadow: 0 8px 24px rgba(0,0,0,0.4); }
   .location-suggestions.open { display: block; }
+  #user-info a { color: var(--amber); }
   .loc-suggestion { padding: 10px 14px; cursor: pointer; font-size: 13px; color: var(--text); border-bottom: 1px solid var(--border); }
   .loc-suggestion:last-child { border-bottom: none; }
   .loc-suggestion:hover { background: var(--amber-glow); color: var(--amber); }
@@ -1275,10 +1280,35 @@
      top nudge keeps it aligned with the first line of text at any width. */
   .more-options-toggle .arrow { transition: transform 0.2s ease; font-size: 11px; margin-top: 2px; flex-shrink: 0; }
   .more-options-toggle.open .arrow { transform: rotate(90deg); }
-  .more-options-panel {
-    max-height: 0; overflow: hidden; transition: max-height 0.25s ease;
+  .more-options-panel { display: none; }
+  .more-options-panel.open { display: block; margin-top: 14px; }
+  button.more-options-toggle { width: 100%; font-family: inherit; text-align: left; color: var(--text); border-style: solid; border-color: var(--border); }
+
+  /* Kind of business: eight common ones first, the full list one tap away. */
+  #category-chips:not(.all) { display: flex; flex-wrap: wrap; gap: 8px; }
+  #category-chips:not(.all) .chip-grid { display: contents; }
+  #category-chips:not(.all) .chip-group-title, #category-chips:not(.all) .chip:not([data-common]):not(.selected) { display: none; }
+  .link-btn { background: none; border: 0; padding: 8px 0; color: var(--amber); font: 600 13px inherit; font-family: inherit; cursor: pointer; text-align: left; }
+  .step-q { font-size: 15px; font-weight: 600; color: var(--text); margin-bottom: 4px; display: block; }
+  .chip:focus-visible, .chip-opt:focus-visible, .link-btn:focus-visible, .btn:focus-visible, .more-options-toggle:focus-visible, .faq-q:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
+  #log-details summary { cursor: pointer; font-size: 12.5px; color: var(--text-dim); padding: 10px 0; }
+  .lead-actions { display: flex; gap: 8px; margin-top: 12px; }
+  .lead-actions > * { flex: 1; text-align: center; padding: 9px 8px; border-radius: 6px; font: 600 12.5px inherit; font-family: inherit; cursor: pointer; text-decoration: none; background: var(--surface); border: 1px solid var(--border); color: var(--text); }
+  .lead-actions > .main { background: var(--amber); border-color: var(--amber); color: #000; }
+
+  /* Customers on a phone: each business is a card, not an 11-column table. */
+  @media (max-width: 700px) {
+    body:not(.is-owner) #leads-table thead { display: none; }
+    body:not(.is-owner) #leads-table, body:not(.is-owner) #leads-table tbody { display: block; }
+    body:not(.is-owner) #leads-table tr { display: grid; grid-template-columns: 1fr auto; gap: 8px 12px; padding: 14px; align-items: center; }
+    body:not(.is-owner) #leads-table td { padding: 0; }
+    body:not(.is-owner) #leads-table .td-name { max-width: none; white-space: normal; }
+    body:not(.is-owner) #leads-table td:nth-child(5), body:not(.is-owner) #leads-table td:nth-child(n+7):nth-child(-n+10) { display: none; }
+    body:not(.is-owner) #leads-table td:nth-child(12) { grid-column: 1 / -1; }
+    body:not(.is-owner) #leads-table td:nth-child(6), body:not(.is-owner) #leads-table td:nth-child(11) { justify-self: start; }
+    body:not(.is-owner) #leads-table td:nth-child(4), body:not(.is-owner) #leads-table td:nth-child(11) { grid-column: 1; }
+    body:not(.is-owner) #leads-table .btn-xs { padding: 9px 14px; }
   }
-  .more-options-panel.open { max-height: 400px; margin-top: 4px; }
 
   /* ════════════════════════════════════════════════════════════════════
      OWNER PORTAL
@@ -1341,72 +1371,67 @@
   </div>
 
   <div class="landing-hero">
-    <div class="landing-eyebrow">⚡ AI-powered lead generation</div>
-    <h1>Find businesses that <span class="accent">need a website</span> — in 60 seconds</h1>
-    <p class="lead">Search any city, get a ranked list of local businesses with no website (or a bad one), plus their phone, email, and socials — ready to pitch.</p>
+    <h1>Find businesses that <span class="accent">need a website</span></h1>
+    <p class="lead">Pick a kind of business and an area. You get a list of real places with no website, with the phone number and Instagram when we can find them.</p>
     <div class="landing-cta-row">
-      <button class="btn btn-amber btn-lg" onclick="landingTryFree();return false;">▶ Try free — 5 searches, no signup</button>
+      <button class="btn btn-amber btn-lg" onclick="landingTryFree();return false;">Try 5 searches free</button>
       <button class="btn btn-ghost btn-lg" onclick="openUpgrade();return false;">See pricing</button>
     </div>
-    <div class="landing-fineprint">No credit card required · Cancel anytime</div>
+    <div class="landing-fineprint">No sign-up and no card needed</div>
 
     <div class="landing-demo" aria-hidden="true">
       <div class="landing-demo-bar">
         <span class="landing-demo-dot"></span><span class="landing-demo-dot"></span><span class="landing-demo-dot"></span>
-        <span class="landing-demo-title">🔍 New Search</span>
+        <span class="landing-demo-title">Example</span>
       </div>
       <div class="landing-demo-body" id="landing-demo-body"></div>
     </div>
   </div>
 
   <div class="landing-section" style="padding-top:20px;">
-    <div class="landing-section-title">Everything you need to pitch smarter</div>
-    <div class="landing-section-sub">Built for freelancers and agencies selling websites &amp; marketing.</div>
+    <div class="landing-section-title">How it works</div>
+    <div class="landing-section-sub">Made for freelancers and agencies who sell websites and marketing.</div>
     <div class="benefit-grid">
       <div class="benefit-card">
-        <div class="benefit-icon">⚡</div>
-        <div class="benefit-title">Fast discovery</div>
-        <div class="benefit-desc">Type a city and category — get a scored list of real local businesses in under a minute.</div>
+        <div class="benefit-title">1. Search an area</div>
+        <div class="benefit-desc">Choose a kind of business, a place and how far to look. A search usually takes a few minutes, and businesses appear as they are found.</div>
       </div>
       <div class="benefit-card">
-        <div class="benefit-icon">🔓</div>
-        <div class="benefit-title">No signup wall</div>
-        <div class="benefit-desc">Your first 5 searches run instantly as a guest. Add an email only when you want to save your leads.</div>
+        <div class="benefit-title">2. See who needs you</div>
+        <div class="benefit-desc">Each business gets a score out of 10. High scores have no website and are easy to reach.</div>
       </div>
       <div class="benefit-card">
-        <div class="benefit-icon">🤖</div>
-        <div class="benefit-title">AI deep research</div>
-        <div class="benefit-desc">Let an AI agent visit each business's site &amp; socials like a human to fill in the gaps a normal search misses.</div>
+        <div class="benefit-title">3. Contact them</div>
+        <div class="benefit-desc">Call, email or message them on Instagram, and mark who replied so you never lose track.</div>
       </div>
       <div class="benefit-card">
-        <div class="benefit-icon">📤</div>
-        <div class="benefit-title">Export &amp; track</div>
-        <div class="benefit-desc">Push leads to Excel or PDF, track outreach status, and revisit any past search from your history.</div>
+        <div class="benefit-title">Keep your list</div>
+        <div class="benefit-desc">Download it to Excel or PDF, or search the same area again to find businesses you have not seen.</div>
       </div>
     </div>
   </div>
 
   <div class="landing-section" style="padding-top:10px;">
-    <div class="landing-section-title">Simple, transparent pricing</div>
+    <div class="landing-section-title">Prices</div>
     <div class="landing-section-sub">Start free. Upgrade only when you need more searches or AI deep search.</div>
     <div class="mini-pricing-grid">
       <div class="mini-price-card">
         <div class="plan-name">Free</div>
         <div class="plan-price">$0</div>
-        <div class="plan-detail">5 searches, lifetime</div>
+        <div class="plan-detail">5 searches in total</div>
         <button class="btn btn-ghost" style="width:100%;" onclick="landingTryFree();return false;">Start free</button>
       </div>
       <div class="mini-price-card">
         <span class="popular-badge">POPULAR</span>
         <div class="plan-name">Starter</div>
         <div class="plan-price">$9<span>/mo</span></div>
-        <div class="plan-detail">60 searches/month + 5 AI deep research/month</div>
+        <div class="plan-detail">60 searches a month, 5 with AI deep research</div>
         <button class="btn btn-amber" style="width:100%;" onclick="openUpgrade();return false;">Choose Starter</button>
       </div>
       <div class="mini-price-card">
         <div class="plan-name">Pro</div>
         <div class="plan-price">$19.99<span>/mo</span></div>
-        <div class="plan-detail">150 searches/month + 20 AI deep research/month</div>
+        <div class="plan-detail">150 searches a month, 20 with AI deep research</div>
         <button class="btn btn-ghost" style="width:100%;" onclick="openUpgrade();return false;">Choose Pro</button>
       </div>
     </div>
@@ -1491,8 +1516,8 @@
         <h2 style="font-size:28px;font-weight:700;color:var(--text);">Choose Your Plan</h2>
         <a href="#" onclick="closeUpgrade();return false;" style="font-size:28px;color:var(--text-dim);cursor:pointer;text-decoration:none;">✕</a>
       </div>
-      <p style="color:var(--text-dim);font-size:14px;">Find qualified leads in 60 seconds. Upgrade anytime, cancel anytime.</p>
-      <div id="upgrade-msg" style="font-size:13px;color:var(--red);margin-top:12px;display:none;background:rgba(239,68,68,0.1);padding:10px 16px;border-radius:6px;border:1px solid rgba(239,68,68,0.2);"></div>
+      <p style="color:var(--text-dim);font-size:14px;">Pay monthly with PayPal. Cancel any time.</p>
+      <div id="upgrade-msg" role="status" style="font-size:13px;color:var(--text);margin-top:12px;display:none;background:var(--surface2);padding:10px 16px;border-radius:6px;border:1px solid var(--border);"></div>
     </div>
 
     <!-- Pricing cards grid — populated by renderPricingCards(), which reads the
@@ -1696,27 +1721,23 @@
       <div class="page-header">
         <div>
           <div class="page-title">New Search</div>
-          <div class="page-sub">Find businesses and generate qualified leads with AI<span class="owner-send">. The same search as Start, with every option. Results from both go to All Leads.</span></div>
+          <div class="page-sub">Answer four questions and press Find<span class="owner-send">. The same search as Start, with every option. Results from both go to All Leads.</span></div>
         </div>
         <div class="export-row" id="export-btns" style="display:none;">
           <!-- shown after search completes -->
         </div>
       </div>
 
-      <!-- Search form -->
+      <!-- Search form: four questions, everything else under More options -->
       <div class="panel">
-        <div class="panel-header">
-          <span class="panel-title">Search Configuration</span>
-        </div>
-
-        <!-- Category chips -->
-        <div class="form-group" style="margin-bottom:16px;">
-          <label class="form-label">Business Category</label>
+        <div class="form-group" style="margin-bottom:22px;">
+          <label class="step-q" for="custom-category">What kind of business?</label>
+          <input type="text" id="custom-category" maxlength="100" placeholder="Type any kind, or pick one below">
           <div id="category-chips">
             <div class="chip-group-title">🛍️ Food &amp; shops</div>
             <div class="chip-grid">
-              <div class="chip" data-cat="Restaurants">🍽 Restaurants</div>
-              <div class="chip" data-cat="Cafes">☕ Cafes</div>
+              <div class="chip" data-cat="Restaurants" data-common>🍽 Restaurants</div>
+              <div class="chip" data-cat="Cafes" data-common>☕ Cafes</div>
               <div class="chip" data-cat="Bakeries">🥐 Bakeries</div>
               <div class="chip" data-cat="Perfume Shops">🧴 Perfume Shops</div>
               <div class="chip" data-cat="Pharmacies">💊 Pharmacies</div>
@@ -1725,23 +1746,23 @@
             <div class="chip-group-title">💇 Health &amp; beauty</div>
             <div class="chip-grid">
               <div class="chip" data-cat="Barbershops">✂️ Barbershops</div>
-              <div class="chip" data-cat="Salons">💅 Salons</div>
-              <div class="chip" data-cat="Clinics">🏥 Clinics</div>
+              <div class="chip" data-cat="Salons" data-common>💅 Salons</div>
+              <div class="chip" data-cat="Clinics" data-common>🏥 Clinics</div>
               <div class="chip" data-cat="Dental">🦷 Dental</div>
-              <div class="chip" data-cat="Gyms">💪 Gyms</div>
+              <div class="chip" data-cat="Gyms" data-common>💪 Gyms</div>
             </div>
             <div class="chip-group-title">🏗️ Construction &amp; design</div>
             <div class="chip-grid">
-              <div class="chip" data-cat="Contracting Companies">🏗️ Contracting</div>
+              <div class="chip" data-cat="Contracting Companies" data-common>🏗️ Contracting</div>
               <div class="chip" data-cat="Engineering Contracting">📐 Engineering</div>
               <div class="chip" data-cat="Architecture Firms">🏛️ Architecture</div>
-              <div class="chip" data-cat="Interior Design">🛋️ Interior Design</div>
+              <div class="chip" data-cat="Interior Design" data-common>🛋️ Interior Design</div>
               <div class="chip" data-cat="Car Repair">🔧 Car Repair</div>
             </div>
             <div class="chip-group-title">🏢 Companies &amp; offices</div>
             <div class="chip-grid">
               <div class="chip" data-cat="Consulting Firms">💼 Consulting</div>
-              <div class="chip" data-cat="Real Estate Offices">🏠 Real Estate</div>
+              <div class="chip" data-cat="Real Estate Offices" data-common>🏠 Real Estate</div>
               <div class="chip" data-cat="Accounting &amp; Audit">🧾 Accounting</div>
               <div class="chip" data-cat="Law Offices">⚖️ Law Offices</div>
               <div class="chip" data-cat="Marketing Agencies">📣 Marketing</div>
@@ -1754,15 +1775,11 @@
               <div class="chip" data-cat="Event Management">🎉 Events</div>
             </div>
           </div>
+          <button type="button" class="link-btn" id="all-chips-btn" aria-expanded="false" onclick="showAllChips()">Show all kinds</button>
         </div>
 
-        <div class="form-row" style="margin-bottom:16px;">
-          <div class="form-group">
-            <label class="form-label">Custom Category (overrides chip)</label>
-            <input type="text" id="custom-category" placeholder="e.g. Pet Grooming, Spa, Yoga Studio…">
-          </div>
-          <div class="form-group">
-            <label class="form-label">City / Area</label>
+        <div class="form-group" style="margin-bottom:22px;">
+          <label class="step-q" for="location-input">Where?</label>
             <div class="location-wrap">
               <div class="location-field-row">
                 <input type="text" id="location-input" autocomplete="off" placeholder="e.g. Riyadh, Dubai Marina, Manhattan">
@@ -1775,19 +1792,50 @@
               </div>
               <div id="home-status" style="font-size:11.5px;color:var(--text-dim);margin-top:4px;"></div>
             </div>
-          </div>
         </div>
 
-        <!-- Advanced location fields — OPEN by default (country/zip/neighborhood/
-             paste-a-link are real, commonly-used fields, not rare edge cases —
-             hiding them by default just made people think they'd disappeared).
-             Collapsible for anyone who wants a shorter form once they know
-             what's here; the toggle button itself makes that obvious either way. -->
-        <div class="more-options-toggle open" id="more-options-toggle" onclick="toggleMoreOptions()">
-          <span class="arrow">▸</span>
-          <span>📍 More location details — country, zip, neighborhood, or a pasted map link</span>
+        <!-- Radius/count are chip rows over a visually-hidden native <select> —
+             keeps every downstream .value / .options read (startSearch,
+             researchThisArea, applyTierGating) working unchanged. -->
+        <div class="form-group" style="margin-bottom:16px;">
+          <span class="step-q">How far?</span>
+          <div class="chip-row" id="radius-chips"></div>
+          <select id="radius-select" class="select-visually-hidden" tabindex="-1" aria-hidden="true">
+            <option value="1" data-tier="free">1 km</option>
+            <option value="2" data-tier="free">2 km</option>
+            <option value="5" data-tier="free" selected>5 km</option>
+            <option value="10" data-tier="starter">10 km</option>
+            <option value="20" data-tier="starter">20 km</option>
+            <option value="50" data-tier="pro">50 km</option>
+          </select>
         </div>
-        <div class="more-options-panel open" id="more-options-panel">
+
+        <div class="form-group" style="margin-bottom:16px;">
+          <span class="step-q">How many businesses?</span>
+          <div class="chip-row" id="count-chips"></div>
+          <select id="count-select" class="select-visually-hidden" tabindex="-1" aria-hidden="true">
+            <option value="3" data-tier="free">3</option>
+            <option value="6" data-tier="free" selected>6</option>
+            <option value="10" data-tier="starter">10</option>
+            <option value="20" data-tier="starter">20</option>
+            <option value="30" data-tier="pro">30</option>
+            <option value="40" data-tier="pro">40</option>
+            <option value="50" data-tier="pro">50</option>
+          </select>
+        </div>
+
+        <div class="form-group" style="margin-bottom:16px;">
+            <label style="display:flex;align-items:center;gap:8px;padding:10px 12px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);cursor:pointer;font-size:13px;">
+              <input type="checkbox" id="no-website-only" checked style="accent-color:var(--amber);width:16px;height:16px;cursor:pointer;">
+              <span>Only businesses without a website</span>
+            </label>
+        </div>
+
+        <button type="button" class="more-options-toggle" id="more-options-toggle" aria-expanded="false" aria-controls="more-options-panel" onclick="toggleMoreOptions()">
+          <span class="arrow">▸</span>
+          <span>More options: exact street, map, AI deep research</span>
+        </button>
+        <div class="more-options-panel" id="more-options-panel">
           <div class="form-row-3" style="margin-bottom:16px;margin-top:12px;">
             <div class="form-group">
               <label class="form-label">Country</label>
@@ -1812,7 +1860,6 @@
             </div>
             <div id="location-link-status" style="font-size:12px;color:var(--text-dim);margin-top:6px;"></div>
           </div>
-        </div>
 
         <!-- Map picker — keyless Google Maps embed (interactive: drag to move) -->
         <div class="form-group" style="margin-bottom:16px;">
@@ -1832,61 +1879,22 @@
           </div>
         </div>
 
-        <!-- Radius/count are chip rows over a visually-hidden native <select> —
-             keeps every downstream .value / .options read (startSearch,
-             researchThisArea, applyTierGating) working unchanged. -->
         <div class="form-group" style="margin-bottom:16px;">
-          <label class="form-label">Search Radius</label>
-          <div class="chip-row" id="radius-chips"></div>
-          <select id="radius-select" class="select-visually-hidden" tabindex="-1" aria-hidden="true">
-            <option value="1" data-tier="free">1 km</option>
-            <option value="2" data-tier="free">2 km</option>
-            <option value="5" data-tier="free" selected>5 km</option>
-            <option value="10" data-tier="starter">10 km</option>
-            <option value="20" data-tier="starter">20 km</option>
-            <option value="50" data-tier="pro">50 km</option>
-          </select>
-        </div>
-
-        <div class="form-group" style="margin-bottom:16px;">
-          <label class="form-label">Result Count</label>
-          <div class="chip-row" id="count-chips"></div>
-          <select id="count-select" class="select-visually-hidden" tabindex="-1" aria-hidden="true">
-            <option value="3" data-tier="free">3 leads</option>
-            <option value="6" data-tier="free" selected>6 leads</option>
-            <option value="10" data-tier="starter">10 leads</option>
-            <option value="20" data-tier="starter">20 leads</option>
-            <option value="30" data-tier="pro">30 leads</option>
-            <option value="40" data-tier="pro">40 leads</option>
-            <option value="50" data-tier="pro">50 leads</option>
-          </select>
-        </div>
-
-        <div class="form-row" style="margin-bottom:16px;">
-          <div class="form-group">
-            <label class="form-label">Filter</label>
-            <label style="display:flex;align-items:center;gap:8px;padding:10px 12px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);cursor:pointer;font-size:13px;">
-              <input type="checkbox" id="no-website-only" checked style="accent-color:var(--amber);width:16px;height:16px;cursor:pointer;">
-              <span>Only businesses without a website</span>
-            </label>
-          </div>
-          <div class="form-group">
-            <label class="form-label">Search Mode</label>
+          <label class="form-label">AI deep research</label>
             <label id="ai-mode-label" style="display:flex;align-items:center;gap:8px;padding:10px 12px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);cursor:pointer;font-size:13px;" title="AI Search runs one lookup per business. AI Deep Research sends an agent to visit each business's site, Instagram, delivery & directory pages like a human — slower and uses more AI, but more thorough.">
               <input type="checkbox" id="ai-mode" onchange="updateAiModeName()" style="accent-color:var(--amber);width:16px;height:16px;cursor:pointer;">
               <span>🤖 <span id="ai-mode-name">AI Search</span> <span id="ai-mode-usage" style="color:var(--text-dim)"></span></span>
             </label>
-          </div>
         </div>
 
         <div class="form-group" style="margin-bottom:16px;">
           <label class="form-label">Search style</label>
           <div id="mode-picker" style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
             <button type="button" class="mode-btn" data-mode="efficient" onclick="setSearchMode('efficient')">
-              <span class="mode-title">⚡ Efficient</span><span class="mode-sub">Cheaper · 1 lookup per business · reuses recent results</span>
+              <span class="mode-title">⚡ Efficient</span><span class="mode-sub">Faster · one careful check of each business<span class="owner-send"> · cheaper</span></span>
             </button>
             <button type="button" class="mode-btn" data-mode="thorough" onclick="setSearchMode('thorough')">
-              <span class="mode-title">🔍 Thorough</span><span class="mode-sub">Most detail · extra Instagram / TikTok / phone searches</span>
+              <span class="mode-title">🔍 Thorough</span><span class="mode-sub">Slower · also hunts for Instagram, TikTok and more phone numbers<span class="owner-send"> · costs more</span></span>
             </button>
           </div>
         </div>
@@ -1899,29 +1907,29 @@
         </div>
 
         <div class="form-group" style="margin-bottom:16px;">
-          <label style="display:flex;align-items:flex-start;gap:8px;padding:10px 12px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);cursor:pointer;font-size:13px;" title="Normally repeat searches reuse what was already looked up (free). Tick this to look everything up again.">
+          <label style="display:flex;align-items:flex-start;gap:8px;padding:10px 12px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);cursor:pointer;font-size:13px;">
             <input type="checkbox" id="fresh-results" style="accent-color:var(--amber);width:16px;height:16px;cursor:pointer;margin-top:2px;">
-            <span>🔄 <strong>Fresh results</strong> — ignore saved lookups<br><span style="color:var(--text-dim);font-size:12px;">Repeat searches normally reuse saved answers (free and instant). Tick for brand-new lookups — costs more.</span></span>
+            <span>🔄 <strong>Fresh results</strong> — ignore saved lookups<br><span style="color:var(--text-dim);font-size:12px;">Repeat searches normally reuse saved answers, which is faster. Tick to look everything up again.<span class="owner-send"> Costs more.</span></span></span>
           </label>
         </div>
 
-        <button class="btn btn-amber start-btn" id="start-btn" onclick="startSearch()">
-          ▶ Start AI Search
-        </button>
+        </div>
+
+        <button class="btn btn-amber start-btn" id="start-btn" onclick="startSearch()" style="margin-top:16px;">Find businesses</button>
       </div>
 
       <!-- Agent Log -->
       <div id="agent-log-container">
         <div class="panel">
           <div class="panel-header">
-            <span class="panel-title">🤖 Live Agent Log</span>
+            <span class="panel-title">Progress</span>
             <button class="btn btn-red btn-sm" id="stop-btn" onclick="stopSearch()">■ Stop Search</button>
           </div>
-          <div class="log-console" id="log-console"></div>
-          <div class="status-bar" id="status-bar" style="margin-top:10px;">
+          <div class="status-bar" id="status-bar" role="status">
             <div class="status-spinner"></div>
-            <span id="status-bar-text">Initializing agent…</span>
+            <span id="status-bar-text">Starting…</span>
           </div>
+          <details id="log-details"><summary>Show every step</summary><div class="log-console" id="log-console"></div></details>
           <div class="cost-line" id="cost-line" style="display:none;"></div>
         </div>
       </div>
@@ -1930,7 +1938,7 @@
       <div id="live-leads-container">
         <div class="panel">
           <div class="panel-header">
-            <span class="panel-title">📍 Leads Found <span class="count-badge" id="live-lead-count">0</span></span>
+            <span class="panel-title">Businesses found <span class="count-badge" id="live-lead-count">0</span></span>
           </div>
           <div class="live-leads-grid" id="live-leads-grid"></div>
           <!-- Post-search action bar (mirrors export-btns up top so the user
@@ -2001,7 +2009,7 @@
         <div id="leads-empty" class="empty-state" style="display:none;">
           <div class="empty-icon">📋</div>
           <div class="empty-title">No leads found</div>
-          <div class="empty-sub">Start a search to find leads or adjust your filters.</div>
+          <div class="empty-sub">Run a search and every business is saved here. Already searched? Tap All above.</div>
         </div>
       </div>
 
@@ -2747,7 +2755,7 @@ function handleWsEvent(data) {
       appendLog(data.level || 'info', data.message);
       break;
     case 'agent_step':
-      updateStatusBar(data.businessName ? `Analyzing: ${data.businessName}` : `Step: ${data.step}`);
+      updateStatusBar(data.businessName ? `Checking ${data.businessName}` : 'Searching…');
       // Every discovered candidate — saved as a lead or not — has now been
       // dealt with. Remember it so a later "Research this area" round never
       // re-surfaces it (and never re-spends Serper credits checking it again).
@@ -2792,6 +2800,8 @@ function setStatus(state_, label) {
 //  CATEGORY CHIPS
 // ============================================================
 document.querySelectorAll('.chip').forEach(chip => {
+  chip.tabIndex = 0; chip.setAttribute('role', 'button');
+  chip.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); chip.click(); } });
   chip.addEventListener('click', () => {
     document.querySelectorAll('.chip').forEach(c => c.classList.remove('selected'));
     if (state.selectedCategory === chip.dataset.cat) {
@@ -2869,8 +2879,8 @@ async function startSearch(opts = {}) {
   const noWebsiteOnly = document.getElementById('no-website-only').checked;
   const aiMode = document.getElementById('ai-mode')?.checked || false;
 
-  if (!category) { showToast('warn', '⚠️', 'Please select or enter a category.'); return; }
-  if (!location && !zip) { showToast('warn', '⚠️', 'Please enter a city or zip code.'); return; }
+  if (!category) { showToast('warn', '⚠️', 'Choose or type a kind of business first.'); return; }
+  if (!location && !zip) { showToast('warn', '⚠️', 'Type an area or city first.'); return; }
 
   // A brand-new search starts a fresh "already found" list; "Research this
   // area" deliberately keeps accumulating across rounds so a 3rd research
@@ -2892,6 +2902,7 @@ async function startSearch(opts = {}) {
 
   document.getElementById('start-btn').disabled = true;
   { const sb = document.getElementById('stop-btn'); if (sb) { sb.disabled = false; sb.textContent = '■ Stop Search'; } const cl = document.getElementById('cost-line'); if (cl) cl.style.display = 'none'; }
+  document.getElementById('location-suggestions').classList.remove('open');
   userScrolledDuringSearch = false; // give the completion auto-scroll a fresh chance on every run
   if (!isResearch) {
     clearLog();
@@ -2906,6 +2917,8 @@ async function startSearch(opts = {}) {
   if (bottomBtns) { bottomBtns.style.display = 'none'; bottomBtns.innerHTML = ''; }
   showLogPanel();
   showLiveLeadsPanel();
+  updateStatusBar('Searching. This usually takes a few minutes.', true);
+  document.getElementById('agent-log-container').scrollIntoView({ behavior: 'smooth', block: 'start' });
   setStatus('searching', 'Searching…');
   appendLog('info', isResearch
     ? `Re-searching ${category} in ${location}${country ? ', ' + country : ''} — excluding ${payload.exclude_names.length} already found…`
@@ -2928,10 +2941,10 @@ async function startSearch(opts = {}) {
         showToast('info', '🔁', 'Remembering past searches (always-new results) is a Starter & Pro feature.');
       }
     }
-    state.activeSearchId = search.id || search._id;
+    if (!finishedSearchIds.has(search.id || search._id)) state.activeSearchId = search.id || search._id;
     document.getElementById('start-btn').disabled = false; // never a silent dead button — startSearch() explains if one is running
-    state.allSearches.unshift(search);
-    appendLog('success', `Search started (ID: ${state.activeSearchId})`);
+    upsertSearch(search);
+    appendLog('success', 'Search started');
     updateBadge();
   } catch (e) {
     appendLog('error', `Failed to start search: ${e.message}`);
@@ -2991,9 +3004,7 @@ function handleSearchStarted(search) {
   normalizeSearch(search);
   const id = search.id || search._id;
   state.activeSearchId = id;
-  const existing = state.allSearches.findIndex(s => (s.id || s._id) === id);
-  if (existing >= 0) state.allSearches[existing] = search;
-  else state.allSearches.unshift(search);
+  upsertSearch(search);
   appendLog('success', 'Agent started — scanning businesses…');
   showLogPanel();
   showLiveLeadsPanel();
@@ -3055,7 +3066,7 @@ function handleSearchComplete(searchId, total, researchMode, noNewResults) {
   setStatus('connected', 'Connected');
   updateStatusBar(`Done — ${total} lead${total !== 1 ? 's' : ''} found`, false);
   state.activeSearchId = null;
-  updateSearchStatus(searchId, 'done');
+  updateSearchStatus(searchId, 'done', total);
   showToast('success', '✅', researchMode ? `Re-search complete! ${total} new leads found.` : `Search complete! ${total} leads found.`);
   showExportButtons(searchId, { researchMode, noNewResults });
   updateBadge();
@@ -3084,7 +3095,7 @@ function handleSearchStopped(searchId, total) {
   setStatus('connected', 'Connected');
   updateStatusBar(`Stopped — ${count} lead${count !== 1 ? 's' : ''} saved`, false);
   state.activeSearchId = null;
-  updateSearchStatus(searchId, 'stopped');
+  updateSearchStatus(searchId, 'stopped', count);
   showToast('info', 'ℹ️', `Search stopped — ${count} lead${count !== 1 ? 's' : ''} saved.`);
   if (count > 0) showExportButtons(searchId, { researchMode: false, noNewResults: false });
 }
@@ -3120,9 +3131,17 @@ function handleLeadUpdated(lead) {
   updateBadge();
 }
 
-function updateSearchStatus(searchId, status) {
-  const idx = state.allSearches.findIndex(s => (s.id || s._id) === searchId);
-  if (idx >= 0) state.allSearches[idx].status = status;
+function updateSearchStatus(searchId, status, found) {
+  document.getElementById('stop-btn').style.display = 'none'; // nothing left to stop
+  const mine = state.allSearches.find(s => (s.id || s._id) === searchId);
+  if (!mine) return;
+  mine.status = status;
+  if (Number.isInteger(found)) { mine.leadsFound = found; mine.leads_found = found; }
+}
+// The live message and the reply to "start" both announce a search, in either order.
+function upsertSearch(search) {
+  const id = search.id || search._id, i = state.allSearches.findIndex(s => (s.id || s._id) === id);
+  if (i < 0) state.allSearches.unshift(search); else if (!finishedSearchIds.has(id)) state.allSearches[i] = search;
 }
 
 // ============================================================
@@ -3166,6 +3185,7 @@ function clearLog() {
 }
 
 function showLogPanel() {
+  document.getElementById('stop-btn').style.display = '';
   const c = document.getElementById('agent-log-container');
   c.classList.add('visible');
   c.style.display = '';
@@ -3371,7 +3391,7 @@ function buildLeadCard(lead) {
   card.innerHTML = `
     <div class="lead-card-header">
       <div class="lead-card-name truncate">${escHtml(name)}</div>
-      <div class="${scoreBadgeClass(score)} score-badge">${score}</div>
+      <div class="${scoreBadgeClass(score)} score-badge" style="width:auto;padding:0 8px;" title="How good a lead this is">${score}/10</div>
     </div>
     <div class="lead-card-meta">
       <div class="lead-card-row">${wsBadgeHtml(wsStatus)}</div>
@@ -3385,11 +3405,12 @@ function buildLeadCard(lead) {
     <div class="lead-card-details">
       ${address ? `<div class="lead-card-row" style="margin-bottom:8px;">📍 ${escHtml(address)}</div>` : ''}
       ${linkedin ? `<div class="lead-card-row" style="margin-bottom:8px;">💼 ${escHtml(linkedin)}</div>` : ''}
-      ${reasoning ? `<div style="font-size:11px;color:var(--text-dim);line-height:1.4;margin-bottom:8px;"><strong>AI Notes:</strong> ${escHtml(reasoning.substring(0, 120))}...</div>` : ''}
-      <div style="display:flex;gap:6px;margin-top:10px;">
-        <button onclick="openLeadModal('${id}');event.stopPropagation();" style="flex:1;padding:6px 10px;background:var(--amber);color:#000;border:none;border-radius:4px;font-size:11px;font-weight:600;cursor:pointer;">Full Details</button>
-        <button onclick="copyToClipboard('${id}');event.stopPropagation();" style="flex:1;padding:6px 10px;background:var(--surface);border:1px solid var(--border);color:var(--text);border-radius:4px;font-size:11px;font-weight:600;cursor:pointer;">Copy</button>
-      </div>
+      ${reasoning ? `<div style="font-size:11px;color:var(--text-dim);line-height:1.4;margin-bottom:8px;"><strong>AI Notes:</strong> ${escHtml(reasoning.length > 120 ? reasoning.slice(0, 120) + '…' : reasoning)}</div>` : ''}
+    </div>
+    <div class="lead-actions">
+      ${phone ? `<a class="main" href="tel:${escHtml(phone.replace(/[^+\d]/g, ''))}">Call</a>` : ''}
+      <button type="button" onclick="event.stopPropagation();openLeadModal('${id}')">Details</button>
+      <button type="button" onclick="event.stopPropagation();copyToClipboard('${id}')">Copy</button>
     </div>
   `;
   return card;
@@ -4563,7 +4584,13 @@ function showToast(type, icon, message) {
 // ============================================================
 let locationACTimer = null;
 
-document.getElementById('location-input').addEventListener('input', function() {
+document.getElementById('location-input').addEventListener('input', function(e) {
+  // With More options closed, an old country, postcode or pin is out of sight.
+  // Typing a new place must not quietly keep searching the old one.
+  if (e.isTrusted && !document.getElementById('more-options-panel').classList.contains('open')) {
+    ['country-input', 'zip-input', 'street-input'].forEach(i => { document.getElementById(i).value = ''; });
+    if (pickerState.locked || pickerState.lat) clearPickerPin();
+  }
   clearTimeout(locationACTimer);
   const q = this.value.trim();
   if (q.length < 3) { closeLocationSuggestions(); return; }
@@ -4579,7 +4606,8 @@ async function fetchLocationSuggestions(query) {
     const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(query)}&format=json&limit=5&addressdetails=1`;
     const res = await fetch(url, { headers: { 'Accept-Language': 'en' } });
     const data = await res.json();
-    if (!data.length) { closeLocationSuggestions(); return; }
+    const box = document.getElementById('location-input');
+    if (!data.length || document.activeElement !== box || box.value.trim() !== query) { closeLocationSuggestions(); return; } // answered too late
     showLocationSuggestions(data);
   } catch { closeLocationSuggestions(); }
 }
@@ -5093,7 +5121,7 @@ let authGateReturnTo = 'app'; // 'app' | 'landing' — where closeAuthGate() goe
 let resetToken = null; // set when the page was opened from an emailed reset link
 
 // ── Search style (Efficient / Thorough) ─────────────────────────────────────
-let searchMode = 'thorough';
+let searchMode = 'efficient';
 try { const m = localStorage.getItem('lh_mode'); if (m === 'efficient' || m === 'thorough') searchMode = m; } catch (_) {}
 function setSearchMode(m) {
   searchMode = m === 'efficient' ? 'efficient' : 'thorough';
@@ -5401,6 +5429,12 @@ function applyOwnerUI(isOwner) {
   document.getElementById('nav-messages').style.display = isOwner ? '' : 'none';
   document.getElementById('nav-start').style.display = isOwner ? '' : 'none';
   document.body.classList.toggle('is-owner', !!isOwner);
+  if (state.uiFor !== isOwner) { // once per login, so a finished search never closes what you opened
+    state.uiFor = isOwner;
+    let saved = null; try { saved = localStorage.getItem('lh_more'); } catch (_) {}
+    setMoreOptions(saved ? saved === '1' : !!isOwner);
+    document.getElementById('log-details').open = !!isOwner;
+  }
   document.getElementById('version-tick').style.display = isOwner ? '' : 'none';
   checkVersion();
 }
@@ -5416,11 +5450,11 @@ function renderUserInfo(user, subscription) {
   if (user.isGuest) {
     document.getElementById('user-email').textContent = 'Guest session';
     document.getElementById('user-tier').innerHTML =
-      `${tierLabel} · <a href="#" onclick="openAuthGate('claim','app');return false;">Save my leads</a> · <a href="#" onclick="openAuthGate('login','app');return false;">Log in</a>`;
+      `${tierLabel} · <a href="#" onclick="openUpgrade();return false;">Plans</a> · <a href="#" onclick="openAuthGate('claim','app');return false;">Save my leads</a> · <a href="#" onclick="openAuthGate('login','app');return false;">Log in</a>`;
   } else {
     document.getElementById('user-email').textContent = user.email;
     document.getElementById('user-tier').innerHTML =
-      `${tierLabel} · <a href="#" onclick="openUpgrade();return false;">Upgrade</a> · <a href="#" onclick="logout();return false;">Log out</a>`;
+      `${tierLabel} · <a href="#" onclick="openUpgrade();return false;">${tier === 'free' ? 'Upgrade' : 'My plan'}</a> · <a href="#" onclick="logout();return false;">Log out</a>`;
   }
 }
 
@@ -5446,9 +5480,9 @@ function renderLandingDemo() {
 }
 
 const LANDING_FAQS = [
-  { q: 'Do I need to sign up to try it?', a: 'No — click "Try free" and you get 5 searches instantly as a guest, no email or card required. Add an email later only if you want to save your leads permanently.' },
+  { q: 'Do I need to sign up to try it?', a: 'No. Press "Try 5 searches free" and start. Add an email and password later if you want to keep your list.' },
   { q: 'What counts as one search?', a: 'One category + location + radius combination. Each time you tap "Re-search" or "Find more" it runs a new scan of the area (skipping businesses you already have) and uses one search from your plan.' },
-  { q: 'What is AI Deep Research?', a: 'Instead of a single lookup, an AI agent visits each business\'s website and socials like a human would, finding phone numbers and social profiles that AI Search alone misses. Available on Starter and Pro.' },
+  { q: 'What is AI Deep Research?', a: 'A slower, more careful search. The AI opens each business\'s pages and looks for phone numbers and social profiles that a normal search can miss. It is part of Starter and Pro.' },
   { q: 'Can I cancel anytime?', a: 'Yes. Subscriptions are billed monthly via PayPal and can be cancelled anytime from the pricing page. You keep your plan until the end of the period you already paid for, and you are never charged again.' },
   { q: 'What if I want a refund?', a: 'Yes — email us within 7 days of your first payment for a full refund, no questions asked. Renewals can be refunded within 48 hours if you have not used that month\'s searches. Full details are on our <a href="/refunds" target="_blank">refund policy</a> page.' },
   { q: 'What happens to my guest data if I sign up later?', a: '"Save my leads" upgrades your current guest session into a real login in place — same searches, same history, same account. Nothing is lost.' },
@@ -5460,11 +5494,11 @@ function renderLandingFaq() {
   el.dataset.rendered = '1';
   el.innerHTML = LANDING_FAQS.map((f, i) => `
     <div class="faq-item" id="faq-${i}">
-      <div class="faq-q" onclick="toggleFaq(${i})">
+      <div class="faq-q" role="button" tabindex="0" onclick="toggleFaq(${i})" onkeydown="if(event.key==='Enter')toggleFaq(${i})">
         <span>${escHtml(f.q)}</span>
         <span class="faq-arrow">▾</span>
       </div>
-      <div class="faq-a">${escHtml(f.a)}</div>
+      <div class="faq-a">${f.a}</div>
     </div>
   `).join('');
 }
@@ -5515,7 +5549,8 @@ function renderChipsFromSelect(selectId, chipContainerId) {
     const locked = opt.disabled;
     const tierMatch = opt.textContent.match(/—\s*(Starter|Pro)$/);
     const label = opt.textContent.replace(/\s*—\s*(Starter|Pro)$/, '');
-    const chip = document.createElement('div');
+    const chip = document.createElement('button');
+    chip.type = 'button';
     chip.className = 'chip-opt' + (opt.value === select.value ? ' selected' : '') + (locked ? ' locked' : '');
     chip.innerHTML = escHtml(label) + (locked && tierMatch ? ` <span class="lock-tag">🔒 ${tierMatch[1]}</span>` : '');
     chip.onclick = () => {
@@ -5531,12 +5566,20 @@ function renderChipsFromSelect(selectId, chipContainerId) {
   });
 }
 
-// Collapsed by default so a first-time visitor sees one clean location box
-// instead of six inputs — autocomplete/GPS can still silently fill the
-// fields inside while it's collapsed.
+// Four questions first; the rest is one tap away and stays open once opened.
+function setMoreOptions(open) {
+  const b = document.getElementById('more-options-toggle');
+  b.classList.toggle('open', open); b.setAttribute('aria-expanded', open);
+  document.getElementById('more-options-panel').classList.toggle('open', open);
+}
 function toggleMoreOptions() {
-  document.getElementById('more-options-toggle').classList.toggle('open');
-  document.getElementById('more-options-panel').classList.toggle('open');
+  const open = !document.getElementById('more-options-panel').classList.contains('open');
+  setMoreOptions(open);
+  try { localStorage.setItem('lh_more', open ? '1' : '0'); } catch (_) {}
+}
+function showAllChips() {
+  const all = document.getElementById('category-chips').classList.toggle('all'), b = document.getElementById('all-chips-btn');
+  b.textContent = all ? 'Show fewer' : 'Show all kinds'; b.setAttribute('aria-expanded', all);
 }
 
 // Keeps the visible mode name in sync with the checkbox: unchecked = the
@@ -5606,13 +5649,13 @@ function closeUpgrade() {
 const PRICING_TIER_RANK = { free: 0, starter: 1, pro: 2 };
 const PRICING_CARDS = [
   {
-    key: 'free', label: 'Free', tagline: 'For testing', price: '$0', suffix: '/mo',
-    detail: '5 searches, lifetime — a one-time allowance, not monthly',
+    key: 'free', label: 'Free', tagline: 'To try it out', price: '$0', suffix: '',
+    detail: '5 searches in total, not every month',
     features: [
-      ['✓', '5 lifetime searches', true],
-      ['✓', 'Basic business directory', true],
-      ['✓', 'Phone & contact info', true],
-      ['✓', 'Social media handles', true],
+      ['✓', '5 searches in total', true],
+      ['✓', 'Up to 6 businesses per search, up to 5 km', true],
+      ['✓', 'Phone numbers and Instagram', true],
+      ['✓', 'Excel and PDF download', true],
       ['✗', 'AI deep research', false],
     ],
   },
@@ -5625,12 +5668,12 @@ const PRICING_CARDS = [
     // selection state). The corner badge alone says the same thing unambiguously.
     badge: 'POPULAR', badgeBg: 'var(--amber)', accent: 'var(--amber)', border: 'var(--border)', glow: '',
     features: [
-      ['✓', '60 searches/month', true],
-      ['✓', 'Business discovery & enrichment', true],
-      ['✓', 'Phone numbers', true],
-      ['✓', 'Instagram & TikTok handles', true],
-      ['✓', 'PDF & Excel export', true],
-      ['✓', 'AI deep research — 5/month', true],
+      ['✓', '60 searches a month', true],
+      ['✓', 'Up to 20 businesses per search, up to 20 km', true],
+      ['✓', 'Phone numbers, Instagram and TikTok', true],
+      ['✓', 'Excel and PDF download', true],
+      ['✓', 'Search again and skip businesses you already have', true],
+      ['✓', '5 AI deep research searches a month', true],
     ],
   },
   {
@@ -5638,12 +5681,12 @@ const PRICING_CARDS = [
     detail: '150 searches/month · resets each billing cycle',
     badge: 'BEST VALUE', badgeBg: 'var(--green)', accent: 'var(--green)', border: 'var(--border)', glow: '',
     features: [
-      ['✓', '150 searches/month', true],
-      ['✓', 'Business discovery & enrichment', true],
-      ['✓', 'Phone numbers', true],
-      ['✓', 'Instagram & TikTok handles', true],
-      ['✓', 'PDF & Excel export', true],
-      ['✓', 'AI deep research — 20/month', true],
+      ['✓', '150 searches a month', true],
+      ['✓', 'Up to 50 businesses per search, up to 50 km', true],
+      ['✓', 'Phone numbers, Instagram and TikTok', true],
+      ['✓', 'Excel and PDF download', true],
+      ['✓', 'Search again and skip businesses you already have', true],
+      ['✓', '20 AI deep research searches a month', true],
     ],
   },
 ];
@@ -5707,14 +5750,30 @@ async function openUpgrade() {
   // A guest's payment would live only on a cookie — lose the cookie and the paid
   // plan is stranded on an account nobody can log into. Make them sign up first.
   const cu = state.currentUser;
+  let cfg;
+  try { cfg = await fetch('/api/config').then(r => r.json()); }
+  catch { msgEl.textContent = 'Could not load the plans. Check your connection and try again.'; msgEl.style.display = 'block'; return; }
+  const slots = html => document.querySelectorAll('[id^="paypal-btn-"]').forEach(el => { el.style.minHeight = '0'; el.innerHTML = html; });
+  if (!cfg.paymentsOpen && !(cu && cu.isOwner)) {
+    slots('<button class="btn btn-ghost" type="button" style="width:100%;" disabled>Opening soon</button>');
+    msgEl.style.color = 'var(--text)';
+    msgEl.textContent = 'Paid plans open soon. Your 5 free searches work now.';
+    msgEl.style.display = 'block';
+    return;
+  }
   if (!cu || cu.isGuest) {
+    slots('<button class="btn btn-amber" type="button" style="width:100%;" onclick="document.getElementById(\'upgrade-signup-link\').click()">Create account to choose this</button>');
     msgEl.innerHTML = 'Create a free account first so your plan is saved to <em>you</em>: <a href="#" id="upgrade-signup-link" style="color:var(--amber);font-weight:600;">Sign up / save my leads</a>';
     msgEl.style.display = 'block';
     document.getElementById('upgrade-signup-link').onclick = (ev) => { ev.preventDefault(); closeUpgrade(); if (cu) openAuthGate('claim', 'app'); else openAuthGate('signup', 'landing'); };
     return;
   }
 
-  const cfg = await fetch('/api/config').then(r => r.json());
+  if (cfg.paymentsTest) {
+    msgEl.style.color = 'var(--text)';
+    msgEl.textContent = 'Test mode, only you see this. Pay with a PayPal sandbox buyer account. No real money moves, and customers cannot buy until you switch to live.';
+    msgEl.style.display = 'block';
+  }
   if (!cfg.paypalClientId || !cfg.paypalPlans || !cfg.paypalPlans.starter) {
     msgEl.textContent = "Payments aren't set up yet.";
     msgEl.style.display = 'block';

@@ -17,6 +17,7 @@ const { getTier } = require('./db/tiers');
 const SqliteSessionStore = require('./db/session-store');
 const authRouter = require('./routes/auth');
 const billingRouter = require('./routes/billing');
+const { paymentState } = require('./lib/subscription-state');
 const ownerRouter = require('./routes/owner');
 const { requireAuth, isOwnerEmail, ownerEmail } = require('./middleware/auth');
 const { aiConfigured } = require('./agent/ai-client');
@@ -73,6 +74,12 @@ const SESSION_COOKIE_NAME = 'lh_sid';
 // hop as plain HTTP, `req.secure` stays false, and session cookies marked
 // `secure` are silently never set — i.e. nobody can stay logged in.
 app.set('trust proxy', 1);
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  res.set({ 'X-Content-Type-Options': 'nosniff', 'X-Frame-Options': 'SAMEORIGIN', 'Referrer-Policy': 'strict-origin-when-cross-origin' });
+  if (process.env.NODE_ENV === 'production') res.set('Strict-Transport-Security', 'max-age=31536000');
+  next();
+});
 
 const sessionStore = new SqliteSessionStore();
 
@@ -191,6 +198,7 @@ app.get('/api/config', (req, res) => {
     paypalClientId: process.env.PAYPAL_CLIENT_ID || '',
     businessName: process.env.BUSINESS_NAME || 'LeadHunter AI',
     supportEmail: process.env.SUPPORT_EMAIL || 'azk40772@gmail.com',
+    ...paymentState(), // paymentsOpen: customers can buy. paymentsTest: PayPal sandbox, owner only.
     paypalPlans: {
       starter: process.env.PAYPAL_PLAN_ID_STARTER || '',
       pro: process.env.PAYPAL_PLAN_ID_PRO || '',
@@ -234,15 +242,24 @@ function costOfSearch(s) {
   });
 }
 
+// What a search cost to run is the owner's business; customers never receive it.
+const COST_COLUMNS = ['serper_requests', 'serper_credits', 'free_searches', 'ai_requests', 'ai_tokens', 'cache_hits', 'skipped_free', 'memory_hits', 'saved_credits'];
+function withCost(s, user) {
+  if (isOwner(user)) return { ...s, cost: costOfSearch(s) };
+  const out = { ...s };
+  for (const c of COST_COLUMNS) delete out[c];
+  return out;
+}
+
 app.get('/api/searches', requireAuth, (req, res) => {
-  res.json(q.listSearchesByUser.all(req.user.id).map(s => ({ ...s, cost: costOfSearch(s) })));
+  res.json(q.listSearchesByUser.all(req.user.id).map(s => withCost(s, req.user)));
 });
 
 app.get('/api/searches/:id', requireAuth, (req, res) => {
   const search = q.getSearch.get(req.params.id);
   if (!search || search.user_id !== req.user.id) return res.status(404).json({ error: 'Not found' });
   const leads = q.getLeadsBySearch.all(req.params.id);
-  res.json({ ...search, cost: costOfSearch(search), leads });
+  res.json({ ...withCost(search, req.user), leads });
 });
 
 app.delete('/api/searches/:id', requireAuth, (req, res) => {
@@ -291,6 +308,7 @@ function validateCount(count, tier) {
 // requireAuth (not optionalAuth): every visitor gets their guest session from
 // POST /api/auth/guest first (rate limited). optionalAuth here let a script with
 // no cookie mint a brand-new guest — with a fresh free quota — on EVERY request.
+const FREE_SEARCHES_PER_DAY = Number.isInteger(+process.env.FREE_SEARCHES_PER_DAY) && process.env.FREE_SEARCHES_PER_DAY ? +process.env.FREE_SEARCHES_PER_DAY : 50;
 app.post('/api/searches', requireAuth, searchLimiter, (req, res) => {
   const raw = req.body || {};
   // Coerce everything to bounded strings up front: an object/array in a text
@@ -321,6 +339,15 @@ app.post('/api/searches', requireAuth, searchLimiter, (req, res) => {
       error: `You've used all ${quota.cap} searches on the ${quota.tier.label} plan.`,
       tier: quota.tier.label, used: quota.used, cap: quota.cap,
     });
+  }
+
+  // Free searches cost the owner real search credits, and anyone can open new
+  // guest sessions, so all free accounts together share a daily ceiling.
+  if (!isOwnerUser && quota.tier.price === 0) {
+    const owner = q.getUserByEmail.get(ownerEmail() || '');
+    if (q.countFreeSearchesToday.get((owner && owner.id) || '').n >= FREE_SEARCHES_PER_DAY) {
+      return res.status(429).json({ error: 'All free searches for today are used. Please try again tomorrow. Your own free searches are still there.' });
+    }
   }
 
   // Validate radius and lead count against tier limits (owner bypass)
@@ -420,7 +447,15 @@ app.post('/api/searches', requireAuth, searchLimiter, (req, res) => {
   // Start agent in background. Bind broadcast to this request's user so
   // agent/index.js — which just calls broadcast(event) — never has to know
   // about users at all; every event it fires stays scoped to this caller.
-  const userBroadcast = (data) => broadcast(data, req.user.id);
+  const userBroadcast = (data) => {
+    if (!isOwnerUser) {
+      if (data.type === 'search_cost') return;
+      // Supplier names, credits and raw errors mean nothing to a customer.
+      if (data.type === 'agent_log' && /serper|credit|openai|deepseek|api key/i.test(data.message || '')) return;
+      if (data.type === 'search_error') data = { ...data, error: 'Something went wrong on our side. This search was not counted. Please try again.' };
+    }
+    broadcast(data, req.user.id);
+  };
   userBroadcast({ type: 'search_started', search });
   // A search that fails on OUR side (crash, every data source down) must not
   // cost the customer one of their searches. runSearch reports failures by
@@ -731,6 +766,16 @@ function bootstrapOwner() {
   }
   try { fs.writeFileSync(fpFile, fingerprint, { mode: 0o600 }); } catch (e) { console.error('Could not save owner fingerprint:', e.message); }
 }
+
+// Unknown API address, broken JSON or an unexpected error: always a short JSON
+// answer, never an HTML page or a stack trace.
+app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
+app.use((err, req, res, next) => {
+  if (res.headersSent) return next(err);
+  const status = err.status >= 400 && err.status < 500 ? err.status : 500;
+  if (status === 500) console.error('Request failed:', req.method, req.path, err);
+  res.status(status).json({ error: status === 500 ? 'Something went wrong. Please try again.' : 'That request could not be read.' });
+});
 
 // ─── Start ────────────────────────────────────────────────────────────────────
 

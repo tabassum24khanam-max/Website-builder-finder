@@ -297,6 +297,7 @@ const q = {
     WHERE id = @id
   `),
   getSearch:         db.prepare('SELECT * FROM searches WHERE id = ?'),
+  countFreeSearchesToday: db.prepare("SELECT COUNT(*) n FROM searches s JOIN subscriptions b ON b.user_id = s.user_id WHERE b.tier = 'free' AND s.user_id != ? AND s.status != 'error' AND s.created_at >= date('now')"),
   listSearches:      db.prepare('SELECT * FROM searches ORDER BY created_at DESC'),
   listSearchesByUser: db.prepare('SELECT * FROM searches WHERE user_id = ? ORDER BY created_at DESC'),
   deleteSearch:      db.prepare('DELETE FROM searches WHERE id = ?'),
