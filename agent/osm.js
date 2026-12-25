@@ -1,7 +1,7 @@
 // OpenStreetMap Overpass API — find businesses by category in an area
 // No API key, no bot detection, includes a built-in "no website" filter.
 
-const { isSocialOrDirectory, extractSocialHandle } = require('./util');
+const { isSocialOrDirectory, extractSocialHandle, cleanUrl } = require('./util');
 
 // Category → OSM tags / aliases now live in ./categories (shared with the
 // Google Maps + Places paths so all three agree on what a category means).
@@ -21,7 +21,10 @@ async function geocode(query) {
   if (!res.ok) return null;
   const data = await res.json();
   if (!data.length) return null;
+  const [s, n, w, e] = (data[0].boundingbox || []).map(Number);
   return {
+    // "Texas" or "Saudi Arabia": its middle is no place to search around.
+    wide: /^(country|state|region|province)$/.test(data[0].addresstype) && (n - s > 1 || e - w > 1.5),
     lat: parseFloat(data[0].lat),
     lng: parseFloat(data[0].lon),
     display: data[0].display_name,
@@ -59,7 +62,7 @@ async function geocodeBest({ neighborhood, city, zip, country }) {
     seen.add(key);
     try {
       const g = await geocode(v);
-      if (g) return { ...g, precision, query: v };
+      if (g) return { ...g, precision: precision === 'city' && g.wide ? 'region' : precision, query: v };
     } catch {}
   }
   return null;
@@ -183,18 +186,20 @@ async function findBusinessesOSM({ category, location, country, lat, lng, radius
   // the cap, structurally nearest), widening only while results are thin.
   const stagedQuery = async (websiteFilter, label) => {
     const radii = [...new Set([Math.min(1200, radius), Math.min(2500, radius), radius])].sort((a, b) => a - b);
-    let best = [];
+    let best = [], answered = false, lastErr;
     for (const r of radii) {
       const union = buildUnion(tagPairs, r, lat, lng, websiteFilter, CATEGORIES[canonicalKey].osmNameRegex || null);
       const query = `[out:json][timeout:40];(${union});out tags center qt 400;`;
       log(`🔍 OSM query (${label}, ${(r / 1000).toFixed(1)}km)...`);
       try {
         const data = await overpassQuery(query);
+        answered = true;
         const elements = (data.elements || []).filter(el => el.tags?.name);
         if (elements.length > best.length) best = elements;
         if (best.length >= limit * 1.5) break; // enough close-by — stop widening
-      } catch (e) { log(`⚠️  Overpass stage failed: ${e.message}`, 'warn'); }
+      } catch (e) { lastErr = e; log(`⚠️  Overpass stage failed: ${e.message}`, 'warn'); }
     }
+    if (!answered) throw lastErr;
     return best;
   };
 
@@ -254,7 +259,7 @@ function parseElements(data, category, limit, log, centerLat, centerLng) {
       category: prettyCategory(t) || category,
       address: addrParts.length ? addrParts.join(', ') : (t['addr:full'] || null),
       phone: t.phone || t['contact:phone'] || t['contact:mobile'] || null,
-      website: (rawWebsite && isSocialOrDirectory(rawWebsite)) ? null : rawWebsite,
+      website: (rawWebsite && isSocialOrDirectory(rawWebsite)) ? null : cleanUrl(rawWebsite),
       instagramHint: social?.platform === 'instagram' ? { handle: social.handle, url: `https://www.instagram.com/${social.handle}/` } : null,
       tiktokHint: social?.platform === 'tiktok' ? social.handle : null,
       rating: null,

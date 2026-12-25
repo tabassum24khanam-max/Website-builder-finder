@@ -19,7 +19,7 @@ const { aiEnrich } = require('./ai-enrich');
 const { findOwnSite } = require('./own-site');
 const { aiExtractContact } = require('./ai-extract');
 const { findTikTok, tiktokFromResults } = require('./tiktok');
-const { withTimeout, delay, getCountryCode, isTollFreeNumber, normalizeForMatch } = require('./util');
+const { withTimeout, delay, getCountryCode, isTollFreeNumber, cleanUrl } = require('./util');
 const { q, rememberBusiness, nameKey, getBusinessCache, putBusinessCache } = require('../db');
 const { v4: uuid } = require('uuid');
 
@@ -83,12 +83,16 @@ async function runSearchInner(searchConfig, broadcast, ctx) {
   const targetCount = limit_count || 20;
   const isResearch = Array.isArray(excludeNames) && excludeNames.length > 0;
 
-  const state = { stopped: false, finished: false, ctx };
+  const state = { stopped: false, finished: false, timeUp: false, ctx };
   activeSearches.set(searchId, state);
-  const shouldStop = () => state.stopped;
+  const shouldStop = () => state.stopped || state.timeUp;
+  // No search runs forever: with a slow source one could hold the customer's
+  // screen for hours. When time is up it ends with what it has found.
+  const minutes = Math.min(45, 10 + targetCount * (aiMode ? 0.8 : 0.5));
+  const timer = setTimeout(() => { state.timeUp = true; ctx.cancel(); }, minutes * 60000);
   // Workers still winding down after Stop / after the target was reached must
   // not log, save or broadcast anything any more.
-  const halted = () => state.stopped || state.finished;
+  const halted = () => shouldStop() || state.finished;
   const log = (msg, level = 'info') => { if (!state.finished || level === 'error') broadcast({ type: 'agent_log', searchId, level, message: msg }); };
 
   const markStopped = (leadsFound) => {
@@ -99,7 +103,7 @@ async function runSearchInner(searchConfig, broadcast, ctx) {
   };
 
   log(`🚀 ${isResearch ? 'Researching' : 'Starting search'}: "${category}" in ${location}${country ? ', ' + country : ''}${isResearch ? ` (excluding ${excludeNames.length} already found)` : ''}`, 'success');
-  let leadsFound = 0;
+  let leadsFound = 0, unchecked = 0;
 
   try {
     const stopWatcher = waitForStop(shouldStop);
@@ -113,6 +117,7 @@ async function runSearchInner(searchConfig, broadcast, ctx) {
       stopWatcher.cancel(); // must run whether the race resolved OR discover() threw
     }
 
+    if (state.timeUp) throw new Error('the search took too long');
     if (businesses === null || shouldStop()) { markStopped(0); return; }
 
     if (!businesses.length) {
@@ -164,9 +169,11 @@ async function runSearchInner(searchConfig, broadcast, ctx) {
         if (!lead.skip && leadsFound >= targetCount) return;
         // Remember it either way (saved lead OR deliberately skipped) so a later
         // "find more" scan of this area never spends time on it again.
-        if (!lead.transient) rememberBusiness(userId, category, cityLabel, biz, !!lead.skip && /already has a website/.test(lead.reason || ''));
+        if (lead.transient) unchecked++;
+        else rememberBusiness(userId, category, cityLabel, biz, !!lead.skip && /already has a website/.test(lead.reason || ''));
         if (lead.skip) { log(`⏭️  Skipping ${biz.name} — ${lead.reason}`, 'info'); continue; }
 
+        for (const k of ['website', 'possibleWebsite', 'photoUrl', 'mapsUrl', 'instagramUrl', 'tiktokUrl']) lead[k] = cleanUrl(lead[k]);
         const leadId = uuid();
         q.insertLead.run(toRow(leadId, searchId, cityLabel, category, lead));
         leadsFound++;
@@ -182,7 +189,9 @@ async function runSearchInner(searchConfig, broadcast, ctx) {
     const stopWatcher2 = waitForStop(shouldStop, 150);
     try { await Promise.race([Promise.all(Array.from({ length: CONCURRENCY }, worker)), stopWatcher2]); }
     finally { stopWatcher2.cancel(); }
-    if (shouldStop()) { markStopped(leadsFound); return; }
+    if (state.stopped) { markStopped(leadsFound); return; }
+    if (!leadsFound && unchecked) throw new Error('the search service was unavailable');
+    if (state.timeUp) log('⏱️ Time limit reached. Finishing with what was found so far.', 'warn');
     state.finished = true;
 
     q.updateSearchStatus.run({ id: searchId, status: 'done', leads_found: leadsFound });
@@ -193,6 +202,7 @@ async function runSearchInner(searchConfig, broadcast, ctx) {
     q.updateSearchStatus.run({ id: searchId, status: 'error', leads_found: leadsFound });
     broadcast({ type: 'search_error', searchId, error: err.message });
   } finally {
+    clearTimeout(timer);
     activeSearches.delete(searchId);
   }
 }
@@ -225,12 +235,17 @@ async function discover({ category, city, neighborhood, zip, country, lat, lng, 
     return kept;
   };
 
+  // "Nothing there" and "nobody answered" are different things to a customer.
+  let answered = false;
+
   // 1. Google Places API (PRIMARY when a key is set) — returns the authoritative
   //    phone + website straight from Google Maps (the data you see in the app),
   //    which Serper does not expose. This is what makes the numbers correct.
   if (process.env.GOOGLE_PLACES_API_KEY) {
     try {
-      const b = dropExcluded(await findBusinessesPlaces({ category, city, neighborhood, zip, country, lat: lat || null, lng: lng || null, radius_km: radius_km || 5, limit: fetchLimit, log }));
+      const found = await findBusinessesPlaces({ category, city, neighborhood, zip, country, lat: lat || null, lng: lng || null, radius_km: radius_km || 5, limit: fetchLimit, log });
+      answered = true;
+      const b = dropExcluded(found);
       if (b.length) return tag(b);
     } catch (e) { log(`⚠️  Google Places failed (${e.message}) — falling back.`, 'warn'); }
   }
@@ -240,7 +255,9 @@ async function discover({ category, city, neighborhood, zip, country, lat, lng, 
   // 2. Serper /places — neighborhood in `q`, ll pin + locality filter (free path,
   //    but Google Maps phone/website are not available here).
   try {
-    const b = dropExcluded(await findBusinessesSerper({ category, city, neighborhood, zip, country, lat, lng, radiusKm: radius_km || 10, limit: fetchLimit, log }));
+    const found = await findBusinessesSerper({ category, city, neighborhood, zip, country, lat, lng, radiusKm: radius_km || 10, limit: fetchLimit, log });
+    answered = true;
+    const b = dropExcluded(found);
     if (b.length) return tag(b);
   } catch (e) { log(`⚠️  Serper Places failed: ${e.message}`, 'warn'); }
 
@@ -253,6 +270,7 @@ async function discover({ category, city, neighborhood, zip, country, lat, lng, 
   try {
     const loc = [neighborhood, city].filter(Boolean).join(', ') || zip || city;
     const raw = await findBusinessesOSM({ category, location: loc, country, lat: lat || null, lng: lng || null, radius_km: radius_km || 5, limit: (want || 30) * 2 + excludeSet.size, noWebsiteOnly: false, log });
+    answered = true;
     const filtered = raw.filter(x => {
       if (isChain(x.name, category)) { log(`⏭️  Chain skipped: ${x.name}`); return false; }
       if (isAreaEcho(x.name, `${neighborhood || ''} ${zip || ''} ${city || ''} ${country || ''}`)) { log(`⏭️  Map label skipped: ${x.name}`); return false; }
@@ -262,6 +280,7 @@ async function discover({ category, city, neighborhood, zip, country, lat, lng, 
     if (b.length) return tag(b);
   } catch (e) { log(`⚠️  OpenStreetMap also failed: ${e.message}`, 'warn'); }
 
+  if (!answered && !shouldStop()) throw new Error('no search source answered');
   return [];
 }
 

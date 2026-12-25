@@ -152,7 +152,7 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
   } else {
     const geo = await withTimeout(require('./memory').remember(['geo', neighborhood, city, zip, country], () => geocodeBest({ neighborhood, city, zip, country })), 8000, null);
     if (geo) {
-      center = { lat: geo.lat, lng: geo.lng }; precision = geo.precision;
+      center = geo.precision === 'region' ? null : { lat: geo.lat, lng: geo.lng }; precision = geo.precision;
       const a = geo.address || {};
       if (!city) city = a.city || a.town || a.state || city;
       // Pull the actual district/neighbourhood name (e.g. a zip → "Al Rawdah")
@@ -187,8 +187,11 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
 
   // Human-readable area for the query text. Prefer the most specific label we
   // have (typed/resolved district → zip+city → city). Never a bare zip alone.
+  // "Al Yasmin District, Riyadh" already names its area: don't say it twice.
+  const bare = v => normalizeForMatch(String(v || '').replace(/\bdistrict\b/gi, ''));
+  const named = resolvedArea && bare(resolvedArea) && bare(city).includes(bare(resolvedArea));
   const areaText =
-    [resolvedArea, city].filter(Boolean).join(', ') ||
+    [named ? '' : resolvedArea, city].filter(Boolean).join(', ') ||
     (zip && city ? `${zip}, ${city}` : '') ||
     [city, country].filter(Boolean).join(', ') ||
     [zip, country].filter(Boolean).join(' ') ||
@@ -211,6 +214,7 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
   // ── Fetch: each query × up to 4 pages, dedup, collect with distance ─────────
   const seen = new Map();
   const candidates = [];
+  let answered = false; // did Google reply at all? (an empty reply is still a reply)
   const EFF = require('./meter').isEfficient();
   // Efficient: fewer candidates (every candidate later costs a lookup) and at most 2 pages per query.
   const hardCap = EFF ? Math.min(limit * 2, limit > 20 ? 80 : 40) : Math.min(limit * 3, limit > 20 ? 150 : 60); // over-fetch; enrichment will drop some
@@ -318,6 +322,7 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
         const body = { q, hl: 'en', ll: `@${center.lat},${center.lng},${zoom}` };
         if (page > 1) body.page = page;
         const raw = await serper('/maps', body, apiKey);
+        answered = true;
         const near = nearOnly(raw.places);
         if (near.length) log(`🎯 Point-zero scan ${zoom}${page > 1 ? ' p' + page : ''}: +${addPlaces(near, { mapsAuthoritative: true })} nearby (Maps panel data)`);
       } catch (e) { log(`⚠️  Point-zero scan ${zoom} failed: ${e.message}`, 'warn'); }
@@ -331,6 +336,7 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
     let raw;
     try {
       raw = await serper('/places', page === 1 ? baseBody : { ...baseBody, page }, apiKey);
+      answered = true;
     } catch (e) {
       log(`⚠️  Serper error (q="${q}" p${page}): ${e.message}`, 'warn');
       return 'stop';
@@ -411,6 +417,7 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
     } catch {}
   }
 
+  if (!candidates.length && !answered) throw new Error('no answer from Google');
   if (!candidates.length) { log('⚠️  No results found.'); return []; }
 
   // ── Pick a TRUSTED centre, then HARD-filter to it ────────────────────────────
@@ -438,7 +445,7 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
   const filterRadius = targetedArea ? (radiusKm || 5) : 30;
 
   let kept = candidates;
-  if (finalCenter) {
+  if (finalCenter && precision !== 'region') {
     kept = candidates.filter((c) => {
       if (typeof c.biz.lat !== 'number' || typeof c.biz.lng !== 'number') return false;
       c.dist = haversineKm(finalCenter.lat, finalCenter.lng, c.biz.lat, c.biz.lng);

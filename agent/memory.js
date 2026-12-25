@@ -95,8 +95,12 @@ function purge() {
     d.prepare("DELETE FROM serper_cache WHERE (path = '/search' AND fetched_at < ?) OR (path != '/search' AND fetched_at < ?)").run(Date.now() - ttlFor('/search'), Date.now() - ttlFor('/maps'));
     d.prepare('DELETE FROM area_cache WHERE fetched_at < ?').run(Date.now() - AREA_TTL());
     const n = d.prepare('SELECT COUNT(*) AS n FROM serper_cache').get().n;
-    if (n > 150000) d.prepare('DELETE FROM serper_cache WHERE cache_key IN (SELECT cache_key FROM serper_cache ORDER BY fetched_at ASC LIMIT ?)').run(n - 120000);
-  } catch (_) {}
+    // The disk is small and shared with the customers' accounts, so the memory
+    // stops at a size. Freed space is used again by the database.
+    const size = d.prepare('SELECT COALESCE(SUM(octet_length(data)), 0) AS n FROM serper_cache').get().n;
+    const max = (parseFloat(process.env.MEMORY_MAX_MB) > 0 ? parseFloat(process.env.MEMORY_MAX_MB) : 200) * 1e6;
+    if (size > max) d.prepare('DELETE FROM serper_cache WHERE cache_key IN (SELECT cache_key FROM serper_cache ORDER BY fetched_at ASC LIMIT ?)').run(Math.ceil(n * (1 - 0.8 * max / size)));
+  } catch (e) { console.error('Memory clean-up failed:', e.message); }
 }
 
 function stats() {

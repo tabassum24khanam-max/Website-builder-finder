@@ -15,6 +15,9 @@ class SqliteSessionStore extends session.Store {
       INSERT INTO sessions (sid, data, expires) VALUES (@sid, @data, @expires)
       ON CONFLICT(sid) DO UPDATE SET data = excluded.data, expires = excluded.expires
     `);
+    // Every visit pushes the end date forward (see `rolling` in server.js), but
+    // writing that once a day is enough.
+    this._extend = db.prepare(`UPDATE sessions SET expires = @expires WHERE sid = @sid AND expires < @expires - ${DAY_MS}`);
     this._destroy = db.prepare('DELETE FROM sessions WHERE sid = ?');
     this._prune = db.prepare('DELETE FROM sessions WHERE expires < ?');
     this._pruneTimer = setInterval(() => {
@@ -32,11 +35,14 @@ class SqliteSessionStore extends session.Store {
     } catch (e) { cb(e); }
   }
 
+  _expires(sessionData) {
+    const maxAge = sessionData.cookie && sessionData.cookie.originalMaxAge;
+    return Date.now() + (typeof maxAge === 'number' ? maxAge : DAY_MS);
+  }
+
   set(sid, sessionData, cb) {
     try {
-      const maxAge = sessionData.cookie && typeof sessionData.cookie.maxAge === 'number'
-        ? sessionData.cookie.maxAge : DAY_MS;
-      this._upsert.run({ sid, data: JSON.stringify(sessionData), expires: Date.now() + maxAge });
+      this._upsert.run({ sid, data: JSON.stringify(sessionData), expires: this._expires(sessionData) });
       cb(null);
     } catch (e) { cb(e); }
   }
@@ -46,7 +52,7 @@ class SqliteSessionStore extends session.Store {
   }
 
   touch(sid, sessionData, cb) {
-    this.set(sid, sessionData, cb);
+    try { this._extend.run({ sid, expires: this._expires(sessionData) }); cb(null); } catch (e) { cb(e); }
   }
 }
 

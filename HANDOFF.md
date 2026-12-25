@@ -306,7 +306,10 @@ comments; keep it in sync if you add a new one.
 | `OPENAI_MODEL` | Optional | Default `gpt-4o-mini`. |
 | `AI_MODE_MODEL` | Optional | Default `gpt-4o` — used specifically for AI Deep Research's judgment calls. |
 | `HUNTER_API_KEY` | Optional | Extra email-finding source (free tier: 25/month). |
-| `GMAIL_APP_PASSWORD` | **Needed for password reset** | Powers ALL outgoing email: password-reset links, contact-form notifications, admin replies, low-Serper-key alerts. Without it nothing is emailed (owner can still make a reset link by hand in Owner → Manage). |
+| `BREVO_API_KEY` | **Needed for password reset** | Powers ALL outgoing email: password-reset links, contact-form notifications, admin replies, low-Serper-key alerts. Free at brevo.com (300 a day). Verify the sender (`MAIL_FROM_ADDRESS`) there and deactivate the "Authorized IPs" blocking for API keys. Without it nothing is emailed (owner can still make a reset link by hand in Owner → Manage). |
+| `GMAIL_APP_PASSWORD` | Alternative to Brevo | Gmail over SMTP. Railway blocks SMTP below its Pro plan, so on the cheaper plans it cannot work. |
+| `FREE_SEARCHES_PER_DAY`, `FREE_SEARCHES_PER_IP`, `MAX_RUNNING_SEARCHES` | Optional | Defaults 50, 10 and 12. Free searches a day for all free accounts together and per visitor's network, and searches running at one moment. |
+| `MEMORY_MAX_MB` | Optional | Default 200. How big the shared memory of search answers may get before the oldest are dropped. |
 | `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET` | Required for billing | See section 6. |
 | `PAYPAL_MODE` | Optional | `live` for real money; anything else (or unset) = sandbox. Defaults safe (sandbox). |
 | `PAYPAL_PLAN_ID_STARTER`, `PAYPAL_PLAN_ID_PRO`, `PAYPAL_WEBHOOK_ID` | Required for billing | Generated via the Owner Dashboard button or `scripts/paypal-setup.js`. Must belong to the SAME PayPal app as the Client ID/Secret above (sandbox IDs won't work with live credentials or vice versa). |
@@ -381,14 +384,16 @@ Roughly in priority order:
 3. **Set up more Serper accounts** if you rely on Serper for discovery —
    `SERPER_API_KEY_2`, `_3`, etc. Check which one is currently active anytime
    via Owner Dashboard → Infrastructure health.
-4. **Set `GMAIL_APP_PASSWORD`** in Railway if you want the contact form and
-   low-Serper-key alerts to actually email you (they still save to the DB
-   either way, visible in the Owner Dashboard).
+4. **Set `BREVO_API_KEY`** in Railway if you want password-reset links, the
+   contact form and low-Serper-key alerts to actually send email (messages
+   still save to the DB either way, visible in the Owner Dashboard). The
+   Setup checklist on the Owner page says whether sending works.
 5. **Approve the refund policy** (`/refunds`, text in `lib/legal.js`; FAQ matches it): 7-day money-back on first payment, renewals refundable within 48h if unused, cancel anytime and keep access to period end. Have a lawyer glance over `/terms` and `/privacy` before charging real money — they are a solid SaaS baseline, not legal advice.
 6. **When ready to accept real payments:** follow the "PayPal: sandbox vs.
    live" steps above. Do this deliberately, not by accident — it's the one
    part of this app that touches real money.
-7. **Take a backup** (Owner Dashboard → Download backup) before any Railway
+7. **Turn on daily backups** (Railway → the service → Backups → Daily), and
+   **take a backup** (Owner Dashboard → Download backup) before any Railway
    project/account migration, and before any "go live" change.
 8. Optional cleanup, not urgent: the legacy `astoria-test.js` /
    `batch-test.js` / `loctest.js` / `test-locality.js` scripts at the repo
@@ -472,3 +477,17 @@ The app is now mainly the owner's own tool, run by Claude through a custom conne
 - **Free search ceiling:** all free accounts together get 50 searches a day (UTC). Change it with `FREE_SEARCHES_PER_DAY`. Paid plans and the owner are not affected.
 - Customers never receive search costs or supplier messages (`withCost` and `userBroadcast` in `server.js`).
 - New visitors start on the Efficient search style; Thorough is still there.
+
+### Made ready for many customers (25 December 2026)
+
+- **Who is who on the internet:** `clientIp()` in `lib/rate-limit.js` trusts `X-Real-IP` only on Railway, where the edge sets it. Never read `X-Forwarded-For` for a limit: a visitor can write anything in it.
+- **Searches:** free accounts run 1 at a time, paid 2, everyone together `MAX_RUNNING_SEARCHES`. A search that finds nothing, or fails because a source is down, is not counted. A search still running when the app restarts is given back.
+- **Plans:** `lib/subscription-state.js` is the only place that decides what someone has. PayPal's notices, a visit after the paid period and the owner's buttons all end there. After a failed charge the plan stays on for 7 days, then the status is `lapsed` (free limits, while PayPal may still be trying). It comes back by itself when PayPal gets the money.
+- **PayPal notices** are checked against the exact bytes received: the `verify` hook of `express.json` in `server.js` keeps them as `req.rawBody`. Don't remove it.
+- **Passwords** are computed on a second thread (`lib/passwords.js`). On the main thread a rush of sign-ups froze the app for seconds.
+- **Places:** suggestions while typing come from Photon. The finished text is looked up once in Nominatim, whose rules forbid look-ups on every key press. The line under the box shows what was understood. A whole country or province gets no pin and no distance filter.
+- **Maps** are Leaflet from `public/vendor/leaflet` (nothing from a CDN) with OpenStreetMap tiles. CARTO's tiles are not free for commercial use.
+- **PDF export** uses `assets/fonts/DejaVuSans.ttf` for Arabic, Hebrew, Cyrillic and Greek. Names in scripts it cannot draw (Chinese, Hindi) say "see the Excel file".
+- **One screen, many searches:** `state.onScreen` in `public/index.html` is the search being shown. News about any other search only updates the lists. `resumeRunning()` picks up a running search after a reload.
+- **Load test on one machine with fake suppliers:** 100 visitors in a few seconds, all finished, nobody saw another person's results, under 300 MB of memory. Real suppliers are slower, so real searches queue longer.
+

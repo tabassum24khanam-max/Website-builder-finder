@@ -5,7 +5,9 @@
 
 const https = require('https');
 const http = require('http');
-const { httpGet, serper, getCountryCode, UA } = require('./util');
+const { serper, getCountryCode, withTimeout, UA } = require('./util');
+const { geocode } = require('./osm');
+const { remember } = require('./memory');
 
 // ── Open Location Code (Plus Code) encode/decode ─────────────────────────────
 const A = '23456789CFGHJMPQRVWX';
@@ -44,19 +46,19 @@ function coordsFromText(t) {
 }
 
 // Geocode a place/address to a rough centre (used as the reference for short
-// Plus Codes and for plain addresses). Serper→Google first, Nominatim fallback.
+// Plus Codes and for plain addresses). OpenStreetMap first because it is free;
+// Google costs a search credit, so it only steps in when that has no answer.
 async function geocodeText(text, country) {
   if (!text) return null;
+  const full = country && !text.toLowerCase().includes(country.toLowerCase()) ? `${text}, ${country}` : text;
+  const free = await withTimeout(remember(['place', full], () => geocode(full)), 5000, null);
+  if (free) return { lat: free.lat, lng: free.lng };
   try {
     // anchor with a business term — Serper /places returns nothing for a bare
     // place name, but venues near the area give a reliable centroid.
     const data = await serper('/places', { q: `cafe ${text}`, gl: getCountryCode(country), hl: 'en' }, process.env.SERPER_API_KEY, 8000);
     const pts = (data.places || []).filter(p => p.latitude && p.longitude).slice(0, 5);
     if (pts.length) return { lat: pts.reduce((s, p) => s + p.latitude, 0) / pts.length, lng: pts.reduce((s, p) => s + p.longitude, 0) / pts.length };
-  } catch {}
-  try {
-    const d = await httpGet(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(text)}&format=json&limit=1&accept-language=en`, { timeoutMs: 8000 });
-    const j = JSON.parse(d); if (j && j[0]) return { lat: +j[0].lat, lng: +j[0].lon };
   } catch {}
   return null;
 }
@@ -179,6 +181,7 @@ node(w.a)(w.b);out 5;`;
         const res = await fetch('https://overpass-api.de/api/interpreter', {
           method: 'POST', body: 'data=' + encodeURIComponent(ql),
           headers: { 'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': 'LeadHunter/2.0 (lead-discovery)' },
+          signal: AbortSignal.timeout(10000),
         });
         if (!res.ok) continue;
         const j = await res.json();

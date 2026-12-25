@@ -5,6 +5,8 @@
 
 const https = require('https');
 const http = require('http');
+const net = require('net');
+const dns = require('dns');
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
@@ -37,15 +39,33 @@ function haversineKm(lat1, lng1, lat2, lng2) {
 
 // ── HTTP GET (redirect-capped, byte-capped, timed) ───────────────────────────
 
+// The addresses to read come from listings and pages anyone can edit, so only
+// the public internet is allowed: never this server itself, its private network
+// or the cloud's internal addresses.
+const PRIVATE = new net.BlockList();
+for (const [ip, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 3]]) PRIVATE.addSubnet(ip, bits, 'ipv4');
+for (const [ip, bits] of [['::', 127], ['64:ff9b::', 96], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]]) PRIVATE.addSubnet(ip, bits, 'ipv6');
+const isPrivate = (ip) => PRIVATE.check(ip, net.isIPv6(ip) ? 'ipv6' : 'ipv4');
+function publicLookup(host, opts, cb) {
+  dns.lookup(host, opts, (err, found, family) => {
+    if (!err && [].concat(found).some(a => isPrivate(a.address || a))) err = new Error('private address');
+    cb(err, found, family);
+  });
+}
+
 function httpGet(url, { timeoutMs = 8000, maxRedirects = 4, maxBytes = 250000, headers = {} } = {}) {
   return new Promise((resolve, reject) => {
     let redirects = 0;
     const go = (u) => {
       let lib;
-      try { lib = u.startsWith('https') ? https : http; } catch { return reject(new Error('bad url')); }
+      try {
+        lib = u.startsWith('https') ? https : http;
+        const ip = new URL(u).hostname.replace(/^\[|\]$/g, ''); // a bare address never reaches the lookup
+        if (net.isIP(ip) && isPrivate(ip)) return reject(new Error('private address'));
+      } catch { return reject(new Error('bad url')); }
       let req;
       try {
-        req = lib.get(u, { headers: { 'User-Agent': UA, 'Accept': 'text/html,application/xhtml+xml', 'Accept-Language': 'en-US,en;q=0.9', ...headers } }, res => {
+        req = lib.get(u, { lookup: publicLookup, headers: { 'User-Agent': UA, 'Accept': 'text/html,application/xhtml+xml', 'Accept-Language': 'en-US,en;q=0.9', ...headers } }, res => {
           if ([301, 302, 303, 307, 308].includes(res.statusCode) && res.headers.location) {
             res.resume();
             if (redirects++ >= maxRedirects) return reject(new Error('too many redirects'));
@@ -77,6 +97,9 @@ function httpGet(url, { timeoutMs = 8000, maxRedirects = 4, maxBytes = 250000, h
 function serperRaw(path, body, apiKey, timeoutMs = 12000, signal = null) {
   return new Promise((resolve, reject) => {
     if (signal && signal.aborted) return reject(new Error('cancelled'));
+    // Stop pressed / target reached: cut the request off instead of waiting for it.
+    // e.sent: it was already on the wire (probably charged).
+    const onAbort = () => { req.destroy(); reject(Object.assign(new Error('cancelled'), { sent: true })); };
     const data = JSON.stringify(body);
     const req = https.request({
       hostname: 'google.serper.dev', path, method: 'POST',
@@ -95,8 +118,10 @@ function serperRaw(path, body, apiKey, timeoutMs = 12000, signal = null) {
     });
     req.on('error', reject);
     req.setTimeout(timeoutMs, () => { req.destroy(); reject(new Error('serper timeout')); });
-    // Stop pressed / target reached: cut the request off instead of waiting for it.
-    if (signal) signal.addEventListener('abort', () => { req.destroy(); const e = new Error('cancelled'); e.sent = true; reject(e); }, { once: true }); // e.sent: it was already on the wire (probably charged)
+    if (signal) {
+      signal.addEventListener('abort', onAbort, { once: true });
+      req.on('close', () => signal.removeEventListener('abort', onAbort));
+    }
     req.write(data);
     req.end();
   });

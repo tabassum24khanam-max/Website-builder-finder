@@ -12,18 +12,19 @@ const PDFDocument = require('pdfkit');
 const cookie = require('cookie');
 const cookieSignature = require('cookie-signature');
 
-const { q, dataDir, previouslySeenNames, sweepStaleSearches } = require('./db');
+const { q, db, dataDir, previouslySeenNames, sweepStaleSearches } = require('./db');
 const { getTier } = require('./db/tiers');
 const SqliteSessionStore = require('./db/session-store');
 const authRouter = require('./routes/auth');
 const billingRouter = require('./routes/billing');
-const { paymentState } = require('./lib/subscription-state');
+const { paymentState, refreshPlan } = require('./lib/subscription-state');
 const ownerRouter = require('./routes/owner');
 const { requireAuth, isOwnerEmail, ownerEmail } = require('./middleware/auth');
 const { aiConfigured } = require('./agent/ai-client');
 const { runSearch, stopSearch } = require('./agent');
-const { sendMail, mailConfigured, escapeHtml, MAIL_USER } = require('./lib/mailer');
-const { rateLimit } = require('./lib/rate-limit');
+const { sendMail, mailConfigured, checkMail, escapeHtml, MAIL_USER } = require('./lib/mailer');
+const { drawCell } = require('./lib/pdf-text');
+const { rateLimit, windowCounter, clientIp } = require('./lib/rate-limit');
 
 // Safety net: this app has Express 4 route handlers doing `async (req, res) =>
 // {...}` with no try/catch in several places, and Express 4 does not forward
@@ -86,10 +87,17 @@ const sessionStore = new SqliteSessionStore();
 // Private Claude connection. Before the general body parser: it checks the
 // token first, and sample websites need a larger limit.
 app.use('/mcp', require('./routes/mcp')((data, userId) => broadcast(data, userId)));
-app.use(express.json({ limit: '200kb' }));
+app.use(express.json({
+  limit: '200kb',
+  // PayPal signs the exact bytes it sent, so its messages are kept as they came.
+  verify: (req, res, buf) => { if (req.originalUrl.startsWith('/api/billing/webhook')) req.rawBody = buf; },
+}));
 const ownerExempt = (r) => (r.user && !isOwnerEmail(r.user.email) ? r.user.id : null);
 const searchLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 40, keyFn: ownerExempt, message: 'You are searching very fast — please wait a little before starting another search.' });
-const locateLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 120, keyFn: (r) => (r.user && r.user.id) || r.ip, message: 'Too many location lookups. Try again later.' });
+// A lookup can cost a search credit. New free accounts are free to make, so
+// those share a limit per network; paying customers have their own.
+const locateLimits = [[120, r => (isFreeUser(r.user) ? null : r.user.id)], [40, r => (isFreeUser(r.user) ? clientIp(r) : null)]]
+  .map(([max, keyFn]) => rateLimit({ windowMs: 60 * 60 * 1000, max, keyFn, message: 'Too many location lookups. Try again later.' }));
 const contactLimiter = rateLimit({ windowMs: 60 * 60 * 1000, max: 5, message: 'Too many messages. Please try again later.' });
 app.use(session({
   store: sessionStore,
@@ -97,6 +105,7 @@ app.use(session({
   secret: SESSION_SECRET,
   resave: false,
   saveUninitialized: false,
+  rolling: true, // counts from the last visit, so nobody who uses the app is logged out (a guest would lose their leads)
   cookie: {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
@@ -209,12 +218,13 @@ app.get('/api/config', (req, res) => {
 // Deploy healthcheck (railway.toml). Must stay PUBLIC — it used to point at
 // /api/stats, which broke the deploy the moment that route required a login.
 app.get('/api/health', (req, res) => {
+  db.prepare('SELECT 1').get(); // throws -> 500: an app without its database is not healthy
   res.json({ ok: true });
 });
 
 // Resolve a pasted Google Maps link / Plus Code / lat,lng / address → coordinates
 // the search starts from.
-app.get('/api/resolve-location', requireAuth, locateLimiter, async (req, res) => {
+app.get('/api/resolve-location', requireAuth, locateLimits, async (req, res) => {
   try {
     const { resolveLocation } = require('./agent/locate');
     const r = await resolveLocation({ q: req.query.q, city: req.query.city, country: req.query.country });
@@ -228,7 +238,10 @@ app.get('/api/resolve-location', requireAuth, locateLimiter, async (req, res) =>
       if (rev) Object.assign(r, { city: rev.city || null, neighborhood: rev.neighborhood || null, zip: rev.zip || null, country: rev.country || null });
     } catch {}
     res.json(r);
-  } catch (e) { res.status(500).json({ error: e.message }); }
+  } catch (e) {
+    console.error('Location lookup failed:', e.message);
+    res.status(500).json({ error: 'Could not look that location up. Please try again.' });
+  }
 });
 
 // ─── Searches ────────────────────────────────────────────────────────────────
@@ -273,6 +286,9 @@ app.delete('/api/searches/:id', requireAuth, (req, res) => {
 function isOwner(user) {
   return !!user && isOwnerEmail(user.email);
 }
+function isFreeUser(user) {
+  return !isOwner(user) && getTier(q.getSubscriptionByUserId.get(user.id).tier).price === 0;
+}
 
 // Plan lookup + cap check before a search starts. Monthly rollovers (period
 // end passed -> fresh quota, or cancelled plan -> back to Free) are handled in
@@ -308,8 +324,12 @@ function validateCount(count, tier) {
 // requireAuth (not optionalAuth): every visitor gets their guest session from
 // POST /api/auth/guest first (rate limited). optionalAuth here let a script with
 // no cookie mint a brand-new guest — with a fresh free quota — on EVERY request.
-const FREE_SEARCHES_PER_DAY = Number.isInteger(+process.env.FREE_SEARCHES_PER_DAY) && process.env.FREE_SEARCHES_PER_DAY ? +process.env.FREE_SEARCHES_PER_DAY : 50;
-app.post('/api/searches', requireAuth, searchLimiter, (req, res) => {
+const setting = (name, def) => (/^\d+$/.test(process.env[name] || '') ? +process.env[name] : def);
+const FREE_SEARCHES_PER_DAY = setting('FREE_SEARCHES_PER_DAY', 50);
+const FREE_SEARCHES_PER_IP = setting('FREE_SEARCHES_PER_IP', 10); // a day, however many new guest accounts one visitor makes
+const MAX_RUNNING_SEARCHES = setting('MAX_RUNNING_SEARCHES', 12); // all customers together: this is one small server
+const freeByIp = windowCounter(24 * 60 * 60 * 1000);
+app.post('/api/searches', requireAuth, searchLimiter, (req, res, next) => { refreshPlan(req.user).then(() => next()); }, (req, res) => {
   const raw = req.body || {};
   // Coerce everything to bounded strings up front: an object/array in a text
   // field used to crash the handler with a 500 (after already charging AI usage).
@@ -343,10 +363,19 @@ app.post('/api/searches', requireAuth, searchLimiter, (req, res) => {
 
   // Free searches cost the owner real search credits, and anyone can open new
   // guest sessions, so all free accounts together share a daily ceiling.
-  if (!isOwnerUser && quota.tier.price === 0) {
+  const free = !isOwnerUser && quota.tier.price === 0;
+  if (free) {
     const owner = q.getUserByEmail.get(ownerEmail() || '');
-    if (q.countFreeSearchesToday.get((owner && owner.id) || '').n >= FREE_SEARCHES_PER_DAY) {
+    if (q.countFreeSearchesToday.get((owner && owner.id) || '').n >= FREE_SEARCHES_PER_DAY || freeByIp.count(clientIp(req)) >= FREE_SEARCHES_PER_IP) {
       return res.status(429).json({ error: 'All free searches for today are used. Please try again tomorrow. Your own free searches are still there.' });
+    }
+  }
+  if (!isOwnerUser) {
+    if (q.countRunningByUser.get(req.user.id).n >= (free ? 1 : 2)) {
+      return res.status(409).json({ error: `You already have ${free ? 'a search' : 'two searches'} running. Wait for it to finish, or stop it, then start the next one.` });
+    }
+    if (q.countRunning.get().n >= MAX_RUNNING_SEARCHES) {
+      return res.status(503).json({ error: 'Many people are searching right now. Please try again in a few minutes. This search was not counted.' });
     }
   }
 
@@ -410,7 +439,8 @@ app.post('/api/searches', requireAuth, searchLimiter, (req, res) => {
     zip: zipCode || null, street: neighborhood || null,
   });
   q.incrementSearchUsage.run(req.user.id);
-  if (aiModeAllowed && !isOwnerUser) q.incrementAIUsage.run(req.user.id);
+  if (aiModeAllowed && !isOwnerUser) { q.incrementAIUsage.run(req.user.id); q.setSearchUsedAI.run(searchId); }
+  if (free) freeByIp.add(clientIp(req));
   q.setSearchMode.run({ id: searchId, mode });
   const search = q.getSearch.get(searchId);
 
@@ -429,7 +459,7 @@ app.post('/api/searches', requireAuth, searchLimiter, (req, res) => {
   // feature for customers. The search still costs one search from their plan.
   const skipSeen = { requested: !!skip_seen, applied: false, remembered: 0 };
   if (skip_seen) {
-    const remembered = previouslySeenNames(req.user.id, category, city || cleanLocation, { noWebsiteOnly: !!no_website_only });
+    const remembered = previouslySeenNames(req.user.id, category, city || cleanLocation, { noWebsiteOnly: !!no_website_only, lat: search.lat, lng: search.lng, radiusKm: effectiveRadius });
     skipSeen.remembered = remembered.length;
     if (isOwnerUser || quota.tier.findMore) {
       const merged = new Map();
@@ -457,12 +487,13 @@ app.post('/api/searches', requireAuth, searchLimiter, (req, res) => {
     broadcast(data, req.user.id);
   };
   userBroadcast({ type: 'search_started', search });
-  // A search that fails on OUR side (crash, every data source down) must not
-  // cost the customer one of their searches. runSearch reports failures by
-  // setting status 'error' rather than throwing, so check afterwards.
+  // A search that fails on OUR side (crash, every data source down), or finds
+  // nothing at all, must not cost the customer one of their searches. runSearch
+  // reports failures by setting status 'error' rather than throwing, so check
+  // afterwards.
   const refundIfFailed = () => {
     const done = q.getSearch.get(searchId);
-    if (done && done.status === 'error') {
+    if (done && (done.status === 'error' || (done.status === 'done' && !done.leads_found))) {
       q.refundSearchUsage.run(req.user.id);
       if (aiModeAllowed && !isOwnerUser) q.refundAIUsage.run(req.user.id);
     }
@@ -506,17 +537,18 @@ app.get('/api/leads/:id', requireAuth, (req, res) => {
   res.json(lead);
 });
 
+const LEAD_STATUSES = ['new', 'contacted', 'replied', 'converted', 'skipped', 'rejected'];
 app.put('/api/leads/:id', requireAuth, (req, res) => {
   const lead = q.getLead.get(req.params.id);
   if (!leadBelongsToUser(lead, req.user.id)) return res.status(404).json({ error: 'Not found' });
-  const { status, notes } = req.body;
-  // Accept both naming conventions — older clients sent camelCase.
-  const outreach_message = req.body.outreach_message ?? req.body.outreachMessage;
+  const b = req.body || {};
+  if (b.status != null && !LEAD_STATUSES.includes(b.status)) return res.status(400).json({ error: 'Unknown status.' });
+  const text = (v, old) => (typeof v === 'string' ? v.slice(0, 5000) : old);
   q.updateLead.run({
     id: req.params.id,
-    status: status ?? lead.status,
-    notes: notes ?? lead.notes,
-    outreach_message: outreach_message ?? lead.outreach_message,
+    status: b.status || lead.status,
+    notes: text(b.notes, lead.notes),
+    outreach_message: text(b.outreach_message ?? b.outreachMessage, lead.outreach_message), // older clients sent camelCase
   });
   broadcast({ type: 'lead_updated', lead: q.getLead.get(req.params.id) }, req.user.id);
   res.json({ success: true });
@@ -536,15 +568,6 @@ app.get('/api/stats', requireAuth, (req, res) => {
 });
 
 // ─── Exports ─────────────────────────────────────────────────────────────────
-
-// The PDF's built-in font has no Arabic/CJK glyphs (and PDFKit can't shape
-// right-to-left text), so such names printed as garbage. Keep what the font can
-// draw; if nothing is left, point to the Excel export, which handles any script.
-function pdfSafe(v) {
-  const t = String(v == null ? '' : v);
-  const kept = t.replace(/[^\u0000-\u024F\u2010-\u2027\u20AC]/g, '').replace(/\s+/g, ' ').trim();
-  return kept || (t.trim() ? '(non-Latin name — see Excel)' : '');
-}
 
 app.get('/api/export/:searchId/excel', requireAuth, async (req, res) => {
   let leads;
@@ -644,6 +667,7 @@ app.get('/api/export/:searchId/pdf', requireAuth, async (req, res) => {
   y += 20;
 
   // Data rows
+  let done = 0;
   doc.fontSize(7);
   for (const lead of leads) {
     if (y > 530) { doc.addPage({ layout: 'landscape' }); y = 40; }
@@ -657,10 +681,11 @@ app.get('/api/export/:searchId/pdf', requireAuth, async (req, res) => {
       lead.instagram_handle ? `@${lead.instagram_handle}` : '—', lead.status || 'new',
     ];
     vals.forEach((val, i) => {
-      doc.text(pdfSafe(val).slice(0, 30), x + 2, y + 3, { width: widths[i] - 4, lineBreak: false, ellipsis: true });
+      drawCell(doc, val, x + 2, y + 3, widths[i] - 6);
       x += widths[i];
     });
     y += 17;
+    if (++done % 50 === 0) await new Promise(setImmediate); // a big list must not hold up everyone else
   }
 
   doc.end();
@@ -770,6 +795,7 @@ function bootstrapOwner() {
 // Unknown API address, broken JSON or an unexpected error: always a short JSON
 // answer, never an HTML page or a stack trace.
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found' }));
+app.use((req, res) => res.status(404).type('html').send(renderPage('missing')));
 app.use((err, req, res, next) => {
   if (res.headersSent) return next(err);
   const status = err.status >= 400 && err.status < 500 ? err.status : 500;
@@ -782,6 +808,7 @@ app.use((err, req, res, next) => {
 server.listen(PORT, () => {
   try { const swept = sweepStaleSearches(); if (swept) console.log(`  ℹ️  ${swept} search(es) interrupted by the last restart were marked failed and refunded.\n`); } catch (e) { console.error('Stale-search sweep failed:', e.message); }
   try { bootstrapOwner(); } catch (e) { console.error('Owner bootstrap failed:', e.message); }
+  if (mailConfigured()) checkMail().then(m => console.log(m.ok ? '  ✅ Email is working\n' : `  ⚠️  Email is NOT working: ${m.error}\n`));
   console.log('\n  ╔══════════════════════════════════════════╗');
   console.log('  ║   ⚡ LeadHunter AI v2  —  RUNNING        ║');
   console.log(`  ║   Open: http://localhost:${PORT}            ║`);
@@ -800,6 +827,13 @@ server.listen(PORT, () => {
   } else {
     console.log('  ⚠️  No SERPER_API_KEY set — discovery falls back to OpenStreetMap (lower quality).\n');
   }
+});
+
+// Every deploy stops the old version with SIGTERM. Give customers whose search
+// is cut off their search back, and close the database properly.
+process.once('SIGTERM', () => {
+  try { sweepStaleSearches(); db.close(); } catch (e) { console.error('Shutdown:', e.message); }
+  process.exit(0);
 });
 
 module.exports = { app, server, broadcast };

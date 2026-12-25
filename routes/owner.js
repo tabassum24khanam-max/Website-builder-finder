@@ -5,9 +5,9 @@ const path = require('path');
 const crypto = require('crypto');
 const { q, db, deleteUserCompletely, logAdminAction } = require('../db');
 const { requireOwner, isGuestEmail, isOwnerEmail } = require('../middleware/auth');
-const { sendMail, mailConfigured, escapeHtml, MAIL_USER } = require('../lib/mailer');
+const { sendMail, mailConfigured, checkMail, escapeHtml, MAIL_USER } = require('../lib/mailer');
 const { appBaseUrl } = require('../lib/app-url');
-const { cancelAtPeriodEnd, endNow } = require('../lib/subscription-state');
+const { rawSub, alreadyStopped, cancelAtPeriodEnd, endNow } = require('../lib/subscription-state');
 const { TIERS } = require('../db/tiers');
 const serperPool = require('../agent/serper-pool');
 const paypal = require('../agent/paypal-client');
@@ -83,10 +83,12 @@ router.get('/billing-health', requireOwner, async (req, res) => {
     }
   }
 
+  const mail = await checkMail();
   res.json({
     serper,
     paypal: { configured: paypalConfigured, mode: paypalMode, ...checks },
-    mail: { configured: mailConfigured(), from: MAIL_USER },
+    mail: { configured: mailConfigured(), working: mail.ok, error: mail.error, from: MAIL_USER },
+    storage: require('../db').storage(),
     config: {
       ownerPasswordSet: !!process.env.OWNER_PASSWORD,
       appUrlSet: !!(process.env.APP_URL || process.env.APP_BASE_URL || process.env.RAILWAY_PUBLIC_DOMAIN),
@@ -119,10 +121,9 @@ router.get('/backup', requireOwner, async (req, res) => {
 // One-click equivalent of scripts/paypal-setup.js, run server-side so the
 // (possibly live) PAYPAL_CLIENT_SECRET never has to leave Railway to set up
 // a fresh environment. IMPORTANT: this CREATES a new Product + Starter/Pro
-// Plans + webhook subscription every time it's called — it does not look up
-// or reuse existing ones. Re-running it against an environment that already
-// has working Plan IDs just creates duplicates; it's meant for first-time
-// setup or spinning up a new Railway project (e.g. flipping to PAYPAL_MODE=live).
+// Plans every time it's called (the webhook is reused). Re-running it against
+// an environment that already has working Plan IDs just creates duplicates;
+// it's meant for first-time setup or going live (PAYPAL_MODE=live).
 router.post('/paypal-setup', requireOwner, async (req, res) => {
   if (!process.env.PAYPAL_CLIENT_ID || !process.env.PAYPAL_CLIENT_SECRET) {
     return res.status(400).json({ error: 'PAYPAL_CLIENT_ID / PAYPAL_CLIENT_SECRET not set in this environment.' });
@@ -131,11 +132,15 @@ router.post('/paypal-setup', requireOwner, async (req, res) => {
   try {
     const { productId, plans } = await paypal.createProductAndPlans();
 
-    let webhookId = null;
-    const baseUrl = (process.env.APP_BASE_URL || '').replace(/\/$/, '');
-    if (baseUrl) {
-      const webhook = await paypal.createWebhook(`${baseUrl}/api/billing/webhook`);
-      webhookId = webhook.id;
+    // The plans exist at PayPal now, so their IDs are always handed over, even
+    // when the webhook step fails: losing them would mean making them again.
+    let webhookId = null, webhookSkippedReason = null;
+    const baseUrl = appBaseUrl(req);
+    const webhookUrl = baseUrl ? `${baseUrl}/api/billing/webhook` : null;
+    if (!webhookUrl) webhookSkippedReason = 'APP_BASE_URL not set — register the webhook manually in the PayPal dashboard.';
+    else {
+      try { webhookId = (await paypal.createWebhook(webhookUrl)).id; }
+      catch (e) { webhookSkippedReason = `PayPal did not accept the webhook (${e.message}). Add it by hand in the PayPal dashboard with this address: ${webhookUrl}`; }
     }
 
     res.json({
@@ -145,8 +150,8 @@ router.post('/paypal-setup', requireOwner, async (req, res) => {
       planIdStarter: plans.starter,
       planIdPro: plans.pro,
       webhookId,
-      webhookUrl: baseUrl ? `${baseUrl}/api/billing/webhook` : null,
-      webhookSkippedReason: baseUrl ? null : 'APP_BASE_URL not set — register the webhook manually in the PayPal dashboard.',
+      webhookUrl,
+      webhookSkippedReason,
     });
   } catch (e) {
     res.status(502).json({ error: 'PayPal setup failed: ' + e.message, detail: e.body || null });
@@ -157,10 +162,6 @@ router.post('/paypal-setup', requireOwner, async (req, res) => {
 // Everything below is owner-only and writes a row to admin_actions, so there is
 // always a record of who/what/when for anything that touches a customer.
 
-function rawSub(userId) {
-  return db.prepare('SELECT * FROM subscriptions WHERE user_id = ?').get(userId);
-}
-
 // Loads :id and refuses to touch the owner account itself.
 function target(req, res) {
   const user = q.getUserById.get(req.params.id);
@@ -169,7 +170,14 @@ function target(req, res) {
   return user;
 }
 
-const hasLivePaypal = (sub) => !!(sub && sub.paypal_subscription_id && sub.status === 'active' && sub.tier !== 'free');
+// 'lapsed' = paid period over and no word from PayPal, so it may still be billing.
+const hasLivePaypal = (sub) => !!(sub && sub.paypal_subscription_id && ((sub.status === 'active' && sub.tier !== 'free') || sub.status === 'lapsed'));
+
+// Stops the billing. Already stopped at PayPal is the outcome we want.
+async function stopBilling(sub, reason) {
+  try { await paypal.cancelSubscription(sub.paypal_subscription_id, reason); }
+  catch (e) { if (!alreadyStopped(e)) throw e; }
+}
 
 // Give someone a paid plan for free (testing, partners, goodwill). Not for
 // people who are paying through PayPal — that would hide a live subscription.
@@ -196,9 +204,9 @@ router.post('/users/:id/grant', requireOwner, (req, res) => {
 router.post('/users/:id/revoke', requireOwner, async (req, res) => {
   const user = target(req, res); if (!user) return;
   const sub = rawSub(user.id);
-  if (!sub || sub.tier === 'free') return res.status(400).json({ error: 'This account is already on Free.' });
+  if (!sub || (sub.tier === 'free' && !hasLivePaypal(sub))) return res.status(400).json({ error: 'This account is already on Free.' });
   if (hasLivePaypal(sub)) {
-    try { await paypal.cancelSubscription(sub.paypal_subscription_id, 'Cancelled by support'); }
+    try { await stopBilling(sub, 'Cancelled by support'); }
     catch (e) { return res.status(502).json({ error: 'Could not cancel at PayPal, so nothing was changed: ' + e.message }); }
   }
   endNow(user.id, sub, 'ended');
@@ -210,10 +218,8 @@ router.post('/users/:id/revoke', requireOwner, async (req, res) => {
 router.post('/users/:id/cancel-subscription', requireOwner, async (req, res) => {
   const user = target(req, res); if (!user) return;
   const sub = rawSub(user.id);
-  if (!sub || !sub.paypal_subscription_id || sub.tier === 'free' || sub.status === 'cancelled') {
-    return res.status(400).json({ error: 'No active PayPal subscription to cancel.' });
-  }
-  try { await paypal.cancelSubscription(sub.paypal_subscription_id, 'Cancelled by support'); }
+  if (!hasLivePaypal(sub)) return res.status(400).json({ error: 'No active PayPal subscription to cancel.' });
+  try { await stopBilling(sub, 'Cancelled by support'); }
   catch (e) { return res.status(502).json({ error: 'Could not cancel at PayPal: ' + e.message }); }
   cancelAtPeriodEnd(user.id, sub);
   logAdminAction('cancel-subscription', user, 'renewal stopped, access kept until period end');
@@ -241,13 +247,13 @@ router.post('/users/:id/refund', requireOwner, async (req, res) => {
 });
 
 async function doRefund(req, res, user, sub) {
-
   let tx;
-  try {
-    const txs = await paypal.listTransactions(sub.paypal_subscription_id);
-    tx = txs[0];
-  } catch (e) { return res.status(502).json({ error: 'Could not look up their payments at PayPal: ' + e.message }); }
-  if (!tx) return res.status(404).json({ error: 'PayPal shows no completed payment to refund (already refunded?).' });
+  try { tx = (await paypal.listTransactions(sub.paypal_subscription_id))[0]; }
+  catch (e) { return res.status(502).json({ error: 'Could not look up their payments at PayPal: ' + e.message }); }
+  if (!tx) return res.status(404).json({ error: 'PayPal shows no completed payment to refund.' });
+  // Only ever the newest payment. If that one went back already (here or in
+  // PayPal itself), stop, instead of moving on to the month before.
+  if (tx.status !== 'COMPLETED') return res.status(409).json({ error: 'Their latest payment has already been refunded at PayPal. If you really need to refund an older one, do it in PayPal.' });
 
   const gross = tx.amount_with_breakdown && tx.amount_with_breakdown.gross_amount;
   const amount = gross ? `${gross.value} ${gross.currency_code}` : 'full amount';
@@ -257,7 +263,7 @@ async function doRefund(req, res, user, sub) {
   // Money is back with the customer; now make sure they can't be charged again
   // and no longer have paid access. A failed cancel is reported, not hidden.
   let cancelWarning = null;
-  try { await paypal.cancelSubscription(sub.paypal_subscription_id, 'Refunded by support'); }
+  try { await stopBilling(sub, 'Refunded by support'); }
   catch (e) { cancelWarning = 'Refund succeeded but cancelling the PayPal subscription failed (' + e.message + '). Cancel it in PayPal so they are not charged again.'; }
   endNow(user.id, sub, 'refunded');
   logAdminAction('refund', user, `refunded ${amount}${cancelWarning ? ' (cancel at PayPal FAILED)' : ''}`);
@@ -294,10 +300,12 @@ router.delete('/users/:id', requireOwner, async (req, res) => {
   if (String(req.body.confirmEmail || '').trim().toLowerCase() !== user.email.toLowerCase()) {
     return res.status(400).json({ error: 'Type the account email exactly to confirm deletion.' });
   }
+  // Whatever our own records say about the plan, a linked subscription is
+  // cancelled. Only one that may still be billing can stop the deletion.
   const sub = rawSub(user.id);
-  if (hasLivePaypal(sub)) {
-    try { await paypal.cancelSubscription(sub.paypal_subscription_id, 'Account deleted'); }
-    catch (e) { return res.status(502).json({ error: 'Account NOT deleted: could not cancel their PayPal subscription (' + e.message + '). Cancel it first.' }); }
+  if (sub && sub.paypal_subscription_id) {
+    try { await stopBilling(sub, 'Account deleted'); }
+    catch (e) { if (hasLivePaypal(sub)) return res.status(502).json({ error: 'Account NOT deleted: could not cancel their PayPal subscription (' + e.message + '). Cancel it first.' }); }
   }
   logAdminAction('delete-user', user, sub && sub.tier !== 'free' ? `had ${sub.tier}/${sub.status}` : null);
   deleteUserCompletely(user.id);
@@ -309,7 +317,7 @@ router.post('/messages/:id/reply', requireOwner, async (req, res) => {
   if (!msg) return res.status(404).json({ error: 'Message not found.' });
   const text = String(req.body.text || '').trim().slice(0, 5000);
   if (!text) return res.status(400).json({ error: 'Write a reply first.' });
-  if (!mailConfigured()) return res.status(400).json({ error: 'Email is not set up (GMAIL_APP_PASSWORD missing), so replies cannot be sent from here.' });
+  if (!mailConfigured()) return res.status(400).json({ error: 'Email is not set up yet (BREVO_API_KEY in Railway), so replies cannot be sent from here.' });
 
   const r = await sendMail({
     to: msg.email,

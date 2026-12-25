@@ -378,6 +378,9 @@ const q = {
   markContactReplied: db.prepare('UPDATE contacts SET replied_at = CURRENT_TIMESTAMP, reply_text = @reply_text WHERE id = @id'),
 
   setSearchMode: db.prepare('UPDATE searches SET mode = @mode WHERE id = @id'),
+  setSearchUsedAI: db.prepare('UPDATE searches SET ai_mode_used = 1 WHERE id = ?'),
+  countRunningByUser: db.prepare("SELECT COUNT(*) n FROM searches WHERE status = 'running' AND user_id = ?"),
+  countRunning: db.prepare("SELECT COUNT(*) n FROM searches WHERE status = 'running'"),
   saveSearchMeter: db.prepare(`
     UPDATE searches SET serper_credits = @serperCredits, serper_requests = @serperRequests, free_searches = @freeSearches,
       ai_requests = @aiRequests, ai_tokens = @aiTokens, cache_hits = @cacheHits, skipped_free = @skippedFree,
@@ -391,6 +394,9 @@ const q = {
   // Businesses skipped only for having a website stay eligible when the next
   // search turns the "only without a website" filter off.
   listSeenNames: db.prepare('SELECT name FROM seen_businesses WHERE user_id = ? AND category_key = ? AND city_key = ? AND (had_website = 0 OR ? = 1)'),
+  // The same spot under another label ("Al Yasmin" / "Al Yasmin District, Riyadh").
+  listSeenNear: db.prepare(`SELECT name FROM seen_businesses WHERE user_id = ? AND category_key = ? AND (had_website = 0 OR ? = 1)
+    AND lat BETWEEN ? AND ? AND lng BETWEEN ? AND ?`),
   // Leads saved before seen_businesses existed (or by the MCP connector) count too.
   listLeadNamesForArea: db.prepare(`
     SELECT leads.name AS name FROM leads JOIN searches s ON s.id = leads.search_id
@@ -434,15 +440,10 @@ const q = {
 // always applied lazily, no matter which code path asked:
 //  • cancelled / comped plans keep their tier until period_end, then drop to
 //    free ("cancel anytime, keep what you paid for") — see routes/billing.js
-//  • an ACTIVE PayPal plan whose renewal webhook never arrived rolls forward a
-//    month and gets fresh quotas, instead of locking a paying customer out or
-//    (the old behaviour) re-zeroing usage on every single request forever.
+//  • an ACTIVE PayPal plan whose renewal we have not heard about keeps working
+//    for a week on the allowance it had. Meanwhile lib/subscription-state.js
+//    asks PayPal, which either starts the new month or ends the plan.
 const rawGetSub = q.getSubscriptionByUserId;
-function advanceMonths(iso, now) {
-  const d = new Date(iso);
-  for (let i = 0; i < 120 && d <= now; i++) d.setUTCMonth(d.getUTCMonth() + 1);
-  return d.toISOString();
-}
 q.getSubscriptionByUserId = {
   get(userId) {
     const sub = rawGetSub.get(userId);
@@ -453,17 +454,10 @@ q.getSubscriptionByUserId = {
       db.prepare("UPDATE subscriptions SET tier='free', status='ended', period_start=NULL, period_end=NULL, updated_at=CURRENT_TIMESTAMP WHERE user_id=?").run(userId);
       return rawGetSub.get(userId);
     }
-    if (sub.status === 'active' && sub.paypal_subscription_id) {
-      // Renewal webhook is late: keep the customer's access for a short grace
-      // window (PayPal retries failed deliveries for days). Beyond it, assume the
-      // subscription lapsed or was cancelled and we never heard — stop granting
-      // free months. A later ACTIVATED / SALE.COMPLETED webhook restores access.
-      if (now - new Date(sub.period_end) > 7 * 24 * 3600 * 1000) {
-        db.prepare("UPDATE subscriptions SET tier='free', status='ended', period_start=NULL, period_end=NULL, updated_at=CURRENT_TIMESTAMP WHERE user_id=?").run(userId);
-        return rawGetSub.get(userId);
-      }
-      db.prepare("UPDATE subscriptions SET period_start=?, period_end=?, searches_used=0, ai_searches_used=0, updated_at=CURRENT_TIMESTAMP WHERE user_id=?")
-        .run(now.toISOString(), advanceMonths(sub.period_end, now), userId);
+    // 'lapsed', not 'ended': as soon as PayPal confirms a payment, by itself or
+    // when asked on the customer's next visit, the plan switches back on.
+    if (sub.status === 'active' && sub.paypal_subscription_id && now - new Date(sub.period_end) > 7 * 24 * 3600 * 1000) {
+      db.prepare("UPDATE subscriptions SET tier='free', status='lapsed', period_start=NULL, period_end=NULL, updated_at=CURRENT_TIMESTAMP WHERE user_id=?").run(userId);
       return rawGetSub.get(userId);
     }
     return sub;
@@ -506,7 +500,11 @@ function putBusinessCache(name, location, country, data) {
 }
 try { db.prepare('DELETE FROM business_cache WHERE fetched_at < ?').run(Date.now() - CACHE_MS); } catch (_) {}
 // After this module has finished loading (memory.js reads the exports of this file).
-setImmediate(() => { try { require('../agent/memory').purge(); setInterval(() => require('../agent/memory').purge(), 6 * 3600 * 1000).unref(); } catch (_) {} });
+function housekeeping() {
+  try { require('../agent/memory').purge(); } catch (_) {}
+  try { dropOldGuests(); } catch (_) {}
+}
+setImmediate(() => { housekeeping(); setInterval(housekeeping, 3600 * 1000).unref(); });
 
 // Average cost per search style over the last 30 days (owner comparison table).
 function modeStats() {
@@ -515,16 +513,22 @@ function modeStats() {
     FROM searches WHERE status = 'done' AND created_at >= datetime('now', '-30 days') GROUP BY COALESCE(mode, 'thorough')`).all();
 }
 
-// Every business name already seen for this user + category + area.
-function previouslySeenNames(userId, category, cityLabel, { noWebsiteOnly = true } = {}) {
+// Every business name already seen for this user + category + area. The area is
+// its label and, when the search has a pin, everything around that pin.
+function previouslySeenNames(userId, category, cityLabel, { noWebsiteOnly = true, lat, lng, radiusKm } = {}) {
   const c = areaKey(category), a = areaKey(cityLabel);
   const names = new Map();
   for (const r of q.listSeenNames.all(userId, c, a, noWebsiteOnly ? 1 : 0)) names.set(nameKey(r.name), r.name);
   for (const r of q.listLeadNamesForArea.all(userId, c, a)) names.set(nameKey(r.name), r.name);
+  if (lat && lng && radiusKm) {
+    const dLat = radiusKm / 111, dLng = dLat / Math.max(0.1, Math.cos(lat * Math.PI / 180));
+    for (const r of q.listSeenNear.all(userId, c, noWebsiteOnly ? 1 : 0, lat - dLat, lat + dLat, lng - dLng, lng + dLng)) names.set(nameKey(r.name), r.name);
+  }
   return [...names.values()];
 }
 
 const deleteUserCompletely = db.transaction((userId) => {
+  db.prepare('DELETE FROM contacts WHERE lower(email) = (SELECT lower(email) FROM users WHERE id = ?)').run(userId);
   db.prepare('DELETE FROM searches WHERE user_id = ?').run(userId);
   db.prepare('DELETE FROM seen_businesses WHERE user_id = ?').run(userId);
   db.prepare('DELETE FROM outreach WHERE user_id = ?').run(userId);
@@ -534,15 +538,35 @@ const deleteUserCompletely = db.transaction((userId) => {
   db.prepare('DELETE FROM users WHERE id = ?').run(userId);
 });
 
+// A guest is only a cookie. Once that cookie is gone nobody can open the account
+// again, so after two months it is removed (a few at a time).
+function dropOldGuests() {
+  const live = new Set();
+  for (const r of db.prepare('SELECT data FROM sessions WHERE expires > ?').iterate(Date.now())) {
+    const m = r.data.match(/"userId":"([^"]+)"/); if (m) live.add(m[1]);
+  }
+  const old = db.prepare("SELECT id FROM users WHERE email LIKE '%@leadhunter.local' AND created_at < datetime('now', '-60 days')").all();
+  for (const u of old.filter(x => !live.has(x.id)).slice(0, 100)) deleteUserCompletely(u.id);
+}
+
+// For the Owner page: how much room the database takes and how much is left.
+function storage() {
+  const size = (f) => { try { return fs.statSync(path.join(dataDir, f)).size; } catch (_) { return 0; } };
+  let free = null;
+  try { const d = fs.statfsSync(dataDir); free = Math.round(d.bavail * d.bsize / 1e6); } catch (_) {}
+  return { usedMb: Math.round((size('leadhunter.db') + size('leadhunter.db-wal')) / 1e6), freeMb: free };
+}
+
 // A redeploy / crash kills in-flight searches, leaving them 'running' forever
-// (History spinner, cannot be stopped). Called once at boot: marks them failed
-// and gives each customer their search back.
+// (History spinner, cannot be stopped). Called at shutdown and at boot: marks
+// them failed and gives each customer their search back.
 function sweepStaleSearches() {
-  const rows = db.prepare("SELECT id, user_id FROM searches WHERE status = 'running'").all();
-  const upd = db.prepare("UPDATE searches SET status = 'error', completed_at = CURRENT_TIMESTAMP WHERE id = ?");
+  const rows = db.prepare("SELECT id, user_id, ai_mode_used FROM searches WHERE status = 'running'").all();
+  const upd = db.prepare("UPDATE searches SET status = 'error', completed_at = CURRENT_TIMESTAMP, leads_found = (SELECT COUNT(*) FROM leads WHERE search_id = searches.id) WHERE id = ?");
   for (const r of rows) {
     upd.run(r.id);
     if (r.user_id) q.refundSearchUsage.run(r.user_id);
+    if (r.user_id && r.ai_mode_used) q.refundAIUsage.run(r.user_id);
   }
   return rows.length;
 }
@@ -571,4 +595,4 @@ function aiTokensSince(sinceMs) {
 // Keep 90 days of history.
 try { db.prepare('DELETE FROM ai_usage WHERE at < ?').run(Date.now() - 90 * 864e5); } catch (_) {}
 
-module.exports = { db, q, dataDir, deleteUserCompletely, logAdminAction, sweepStaleSearches, getBusinessCache, putBusinessCache, modeStats, recordAIUsage, aiUsageSince, aiUsageByHour, aiTokensSince, rememberBusiness, previouslySeenNames, nameKey };
+module.exports = { db, q, dataDir, deleteUserCompletely, logAdminAction, sweepStaleSearches, storage, getBusinessCache, putBusinessCache, modeStats, recordAIUsage, aiUsageSince, aiUsageByHour, aiTokensSince, rememberBusiness, previouslySeenNames, nameKey };

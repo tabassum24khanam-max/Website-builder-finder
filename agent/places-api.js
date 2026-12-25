@@ -172,14 +172,14 @@ async function geocodeCity(location, country, apiKey) {
     textQuery: `${location}${country ? ', ' + country : ''}`,
     maxResultCount: 1,
   };
-  try {
-    const data = await postJson(`${PLACES_BASE}/places:searchText`, body, {
-      'X-Goog-Api-Key': apiKey,
-      'X-Goog-FieldMask': 'places.location',
-    });
-    if (data.places?.[0]?.location) return data.places[0].location;
-  } catch (_) {}
-  return { latitude: 24.7136, longitude: 46.6753 }; // Riyadh fallback
+  const data = await postJson(`${PLACES_BASE}/places:searchText`, body, {
+    'X-Goog-Api-Key': apiKey,
+    'X-Goog-FieldMask': 'places.location',
+  });
+  // No answer means the next source gets its turn. (It used to become the middle
+  // of Riyadh, wherever the customer had asked for.)
+  if (!data.places?.[0]?.location) throw new Error(`could not find "${body.textQuery}" on the map`);
+  return data.places[0].location;
 }
 
 async function fetchPhotoUrl(photoName, apiKey) {

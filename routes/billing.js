@@ -3,26 +3,12 @@ const { q, db, logAdminAction } = require('../db');
 const { requireAuth } = require('../middleware/auth');
 const { rateLimit } = require('../lib/rate-limit');
 const paypal = require('../agent/paypal-client');
-const { cancelAtPeriodEnd, endNow, mayBuy } = require('../lib/subscription-state');
+const { rawSub, planTierById, alreadyStopped, cancelAtPeriodEnd, endNow, applyActive, mayBuy } = require('../lib/subscription-state');
 
 const router = express.Router();
 
 // /confirm costs a PayPal API call each time — keep replays/abuse cheap.
 const confirmLimiter = rateLimit({ windowMs: 10 * 60 * 1000, max: 20, keyFn: r => r.session && r.session.userId, message: 'Too many attempts. Please wait a few minutes.' });
-
-function planTierById() {
-  return {
-    [process.env.PAYPAL_PLAN_ID_STARTER]: 'starter',
-    [process.env.PAYPAL_PLAN_ID_PRO]: 'pro',
-  };
-}
-
-// Raw row (no lazy demotion) — we need to see exactly what is linked to PayPal.
-function rawSub(userId) {
-  return db.prepare('SELECT * FROM subscriptions WHERE user_id = ?').get(userId);
-}
-
-const BENIGN_CANCEL_STATUS = new Set([404, 422]); // PayPal: already cancelled / not active / unknown
 
 // Makes `subscriptionId` (already verified ACTIVE, owned by the user and on one
 // of OUR plans) the user's subscription. Shared by /confirm and the webhook so
@@ -43,7 +29,7 @@ async function activateSubscription(user, subscriptionId, ppSub, tier) {
     try {
       await paypal.cancelSubscription(prev.paypal_subscription_id, 'Replaced by a new subscription');
     } catch (e) {
-      if (!BENIGN_CANCEL_STATUS.has(e.status)) {
+      if (!alreadyStopped(e)) {
         // The customer paid for the new plan, so they get it — but the old one
         // may still be billing them. Never hide that: write it to the audit log
         // the owner reads, and the server log.
@@ -54,14 +40,10 @@ async function activateSubscription(user, subscriptionId, ppSub, tier) {
     }
   }
 
-  const start = new Date().toISOString();
-  const end = (ppSub.billing_info && ppSub.billing_info.next_billing_time) || null;
-  q.updateSubscriptionTier.run({ user_id: user.id, tier, status: 'active', paypal_subscription_id: subscriptionId, period_start: start, period_end: end });
   // Fresh period: monthly search count AND AI count start from zero. (Free-plan
   // searches must not eat into the paid plan's allowance, and a returning
   // customer must not start locked out at their old usage.)
-  q.resetSearchUsage.run({ user_id: user.id, period_start: start, period_end: end });
-  q.resetAIUsage.run(user.id);
+  applyActive(user.id, subscriptionId, tier, ppSub);
   return { already: false, warning };
 }
 
@@ -125,7 +107,7 @@ router.post('/cancel', requireAuth, async (req, res) => {
     await paypal.cancelSubscription(sub.paypal_subscription_id, 'Customer requested cancellation');
   } catch (e) {
     // Already cancelled at PayPal (e.g. a missed webhook) is the outcome we want.
-    if (!BENIGN_CANCEL_STATUS.has(e.status)) return res.status(502).json({ error: 'Could not cancel with PayPal: ' + e.message });
+    if (!alreadyStopped(e)) return res.status(502).json({ error: 'Could not cancel with PayPal: ' + e.message });
   }
 
   cancelAtPeriodEnd(req.user.id, sub);
@@ -152,7 +134,8 @@ async function eventSubscriptionId(type, resource) {
 // for renewals, cancellations, refunds and payment failures.
 router.post('/webhook', async (req, res) => {
   let verified = false;
-  try { verified = await paypal.verifyWebhookSignature(req.headers, req.body); } catch (_) {}
+  try { verified = !!req.rawBody && await paypal.verifyWebhookSignature(req.headers, req.rawBody); }
+  catch (e) { console.error('Webhook could not be checked with PayPal:', e.message); }
   if (!verified) return res.status(400).json({ error: 'Signature verification failed' });
 
   const event = req.body || {};
@@ -194,20 +177,17 @@ router.post('/webhook', async (req, res) => {
         const ppSub = await paypal.getSubscription(subscriptionId);
         const tier = planTierById()[ppSub.plan_id];
         if (!tier || ppSub.plan_overridden || ppSub.status !== 'ACTIVE') break;
-        const start = new Date().toISOString();
-        const end = (ppSub.billing_info && ppSub.billing_info.next_billing_time) || null;
-        q.updateSubscriptionTier.run({ user_id: row.user_id, tier, status: 'active', paypal_subscription_id: subscriptionId, period_start: start, period_end: end });
-        // New billing period: fresh monthly search AND AI quota.
-        q.resetSearchUsage.run({ user_id: row.user_id, period_start: start, period_end: end });
-        q.resetAIUsage.run(row.user_id);
+        applyActive(row.user_id, subscriptionId, tier, ppSub);
         break;
       }
+      // After a refund PayPal also reports the cancellation. Writing 'ended' over
+      // 'refunded' would let a second click on Refund give back an older payment.
       case 'BILLING.SUBSCRIPTION.CANCELLED':
-        cancelAtPeriodEnd(row.user_id, current);
+        if (current.status !== 'refunded') cancelAtPeriodEnd(row.user_id, current);
         break;
       case 'BILLING.SUBSCRIPTION.EXPIRED':
       case 'BILLING.SUBSCRIPTION.SUSPENDED':
-        endNow(row.user_id, current);
+        if (current.status !== 'refunded') endNow(row.user_id, current);
         break;
       case 'PAYMENT.SALE.REFUNDED':
       case 'PAYMENT.SALE.REVERSED':

@@ -990,7 +990,7 @@
 
   /* Location autocomplete */
   .location-wrap { position: relative; }
-  .location-field-row { display: flex; gap: 8px; }
+  .location-field-row { display: flex; gap: 8px; position: relative; }
   .gps-btn { background: var(--surface2); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; cursor: pointer; color: var(--amber); font-size: 16px; transition: all 0.15s; flex-shrink: 0; }
   .gps-btn:hover { border-color: var(--amber); background: var(--amber-glow); }
   .location-suggestions { display: none; position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 500; background: var(--surface2); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; box-shadow: 0 8px 24px rgba(0,0,0,0.4); }
@@ -1001,6 +1001,11 @@
   .loc-suggestion:hover { background: var(--amber-glow); color: var(--amber); }
   .loc-suggestion-name { font-weight: 600; }
   .loc-suggestion-sub { font-size: 11.5px; color: var(--text-dim); margin-top: 2px; }
+  .loc-credit { font-size: 10.5px; color: var(--text-dim); }
+  div.loc-credit { padding: 6px 14px; }
+  .where-status { font-size: 12.5px; line-height: 1.5; color: var(--text-dim); margin-top: 6px; }
+  .where-status:empty { display: none; }
+  .where-status .link-btn { padding: 0; font-size: inherit; }
 
   /* View toggle (All Leads + History modal) */
   .view-toggle { display: flex; gap: 2px; background: var(--surface2); border: 1px solid var(--border); border-radius: var(--radius); padding: 3px; margin-right: 4px; }
@@ -1341,8 +1346,6 @@
   .map-touch-guard { position: absolute; inset: 0; z-index: 5; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 10px; background: transparent; }
   .map-touch-guard span { background: rgba(0,0,0,0.65); color: #fff; font-size: 12px; padding: 5px 10px; border-radius: 12px; pointer-events: none; }
 </style>
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
   /* Amber zoom controls on the Leaflet leads map */
   #leads-map .leaflet-control-zoom a {
@@ -1503,6 +1506,7 @@
       <div id="auth-legal" style="text-align:center;margin-top:18px;font-size:12px;color:var(--text-dim);">
         By continuing you agree to our <a href="/terms" target="_blank" style="color:var(--text-dim);text-decoration:underline;">Terms</a>
         and <a href="/privacy" target="_blank" style="color:var(--text-dim);text-decoration:underline;">Privacy Policy</a>.
+        <br><a href="#" onclick="openContactForm();return false;" style="color:var(--text-dim);text-decoration:underline;">Can't log in? Write to us</a>
       </div>
     </div>
   </div>
@@ -1784,8 +1788,9 @@
               <div class="location-field-row">
                 <input type="text" id="location-input" autocomplete="off" placeholder="e.g. Riyadh, Dubai Marina, Manhattan">
                 <button class="gps-btn" onclick="useCurrentLocation()" title="Use my current location">📍</button>
+                <div class="location-suggestions" id="location-suggestions"></div>
               </div>
-              <div class="location-suggestions" id="location-suggestions"></div>
+              <div class="where-status" id="where-status" role="status"></div>
               <div id="home-row" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px;">
                 <button type="button" class="btn btn-ghost btn-xs" id="home-use-btn" style="display:none;" onclick="applyHome()" title="Fill in your saved home location">🏠 Use my home</button>
                 <button type="button" class="btn btn-ghost btn-xs" onclick="saveHome()" title="Remember this location (and pin) so it's filled in next time">💾 Save as my home</button>
@@ -2391,20 +2396,25 @@ async function startFind() {
       const r = await apiFetch('/api/resolve-location?q=' + encodeURIComponent(where)), d = await r.json();
       if (!r.ok) throw new Error(d.error);
       place = { location: d.city || '', country: d.country, zip: d.zip, street: d.neighborhood, lat: d.lat, lng: d.lng };
+    } else {
+      const p = (await Promise.race([lookUpPlace(where), new Promise(r => setTimeout(r, 4000))]) || [])[0];
+      if (p && p.small) place = { location: where, country: p.country, lat: p.lat, lng: p.lng }; // a district: search right around it
     }
     const r = await apiFetch('/api/searches', { method: 'POST', body: JSON.stringify({ category, ...place, radius_km: startKm, count: 10, no_website_only: true, skip_seen: true, mode: 'efficient' }) });
     const d = await r.json();
     if (!r.ok) throw new Error(d.error);
-    state.activeSearchId = d.search.id; state.startFound = 0;
     try { localStorage.setItem('lh_start_cat', category); localStorage.setItem('lh_start_where', where); } catch (_) {}
+    if (finishedSearchIds.has(d.search.id)) return; // over already, and said so
+    if (state.onScreen !== d.search.id) { state.onScreen = d.search.id; showRunning(true); }
+    state.activeSearchId = d.search.id;
     startBusy(true, 'Searching. This can take a few minutes.');
   } catch (e) { startBusy(false, e.message || 'Could not start. Check your connection.'); }
 }
 // Called for every live event, so this page follows a search from anywhere.
 function startEvent(ev) {
   if (!startOpened) return;
-  if (ev.type === 'lead_found') { state.startFound = (state.startFound || 0) + 1; startBusy(true, `Searching. ${state.startFound} found so far.`); }
-  if (ev.type === 'search_started') { state.startFound = 0; startBusy(true, 'Searching. This can take a few minutes.'); }
+  if (ev.type === 'lead_found') startBusy(true, `Searching. ${stEl('live-leads-grid').children.length} found so far.`);
+  if (ev.type === 'search_started') startBusy(true, 'Searching. This can take a few minutes.');
   if (/^search_(complete|stopped|error)$/.test(ev.type)) startEnded(ev.type === 'search_error' ? 'The search failed. Try again.' : ev.total ? `Done. ${ev.total} new businesses found.` : 'Nothing new here. Try further away or another kind of business.');
 }
 function startEnded(text) { startBusy(false, text); if (state.currentPage === 'start') loadStart(); }
@@ -2708,6 +2718,9 @@ function closeMobileSidebar() {
 //  WEBSOCKET
 // ============================================================
 function connectWS() {
+  clearTimeout(state.wsReconnectTimer);
+  const old = state.ws;
+  if (old) { old.onopen = old.onclose = old.onerror = old.onmessage = null; try { old.close(); } catch (_) {} } // two would show every business twice
   const proto = location.protocol === 'https:' ? 'wss' : 'ws';
   const url = `${proto}://${location.host}`;
   try {
@@ -2728,7 +2741,10 @@ function connectWS() {
   state.ws.onclose = (ev) => {
     state.wsConnected = false;
     setStatus('disconnected', 'Disconnected');
-    if (ev && ev.code === 1008) { showToast('warn', '🔒', 'Your session ended — please log in again.'); return; } // server closed it on purpose; retrying forever would just spam
+    if (ev && ev.code === 1008) { // the server says this session is over
+      checkAuth().then(u => { if (u) state.wsReconnectTimer = setTimeout(connectWS, 15000); else showToast('warn', '🔒', 'Your session ended. Please log in again.'); });
+      return;
+    }
     scheduleReconnect();
   };
 
@@ -2750,6 +2766,21 @@ function scheduleReconnect() {
 }
 
 function handleWsEvent(data) {
+  // A second search of yours (another tab, or one Claude started) must not mix
+  // into the one on this screen. Its businesses still land in All Leads.
+  const id = (data.search && data.search.id) || data.searchId;
+  if (id && id !== state.onScreen && (state.activeSearchId || data.type !== 'search_started')) {
+    if (data.type === 'search_started') upsertSearch(normalizeSearch(data.search));
+    else if (data.type === 'lead_found') handleLeadUpdated(data.lead);
+    else if (/^search_(complete|stopped|error)$/.test(data.type)) {
+      const s = state.allSearches.find(x => (x.id || x._id) === id);
+      if (s) { s.status = { search_complete: 'done', search_stopped: 'stopped', search_error: 'error' }[data.type]; if (Number.isInteger(data.total)) s.leadsFound = s.leads_found = data.total; }
+      if (state.currentPage === 'history') renderHistory();
+      if (data.type === 'search_complete') showToast('success', '✅', `Your other search is done. ${data.total} found.`);
+      refreshAccount();
+    }
+    return;
+  }
   switch (data.type) {
     case 'agent_log':
       appendLog(data.level || 'info', data.message);
@@ -2860,6 +2891,7 @@ async function resolvePastedLocation() {
 }
 
 async function startSearch(opts = {}) {
+  if (state.starting) return;
   const isResearch = !!opts.isResearch;
   if (state.activeSearchId) {
     await resyncActiveSearch(); // maybe it already finished and we missed it
@@ -2887,44 +2919,32 @@ async function startSearch(opts = {}) {
   // pass still excludes what rounds 1 AND 2 turned up.
   if (!isResearch) state.researchExcludeNames = new Set();
 
-  const payload = {
-    category, location, country, zip, street,
-    radius_km, count,
-    lat: pickerState.lat || null,
-    lng: pickerState.lng || null,
-    no_website_only: noWebsiteOnly,
-    ai_mode: aiMode,
-    exclude_names: isResearch ? Array.from(state.researchExcludeNames) : [],
-    skip_seen: !!(document.getElementById('skip-seen') && document.getElementById('skip-seen').checked),
-    mode: searchMode,
-    fresh: !!(document.getElementById('fresh-results') && document.getElementById('fresh-results').checked),
-  };
-
-  document.getElementById('start-btn').disabled = true;
-  { const sb = document.getElementById('stop-btn'); if (sb) { sb.disabled = false; sb.textContent = '■ Stop Search'; } const cl = document.getElementById('cost-line'); if (cl) cl.style.display = 'none'; }
-  document.getElementById('location-suggestions').classList.remove('open');
-  userScrolledDuringSearch = false; // give the completion auto-scroll a fresh chance on every run
-  if (!isResearch) {
-    clearLog();
-    document.getElementById('live-lead-count').textContent = '0';
-    document.getElementById('live-leads-grid').innerHTML = '';
-  }
-  // A fresh run wipes the completion action bars from the previous search
-  // (mirrored top + bottom). They come back in showExportButtons() when done.
-  const topBtns = document.getElementById('export-btns');
-  if (topBtns) { topBtns.style.display = 'none'; topBtns.innerHTML = ''; }
-  const bottomBtns = document.getElementById('post-search-actions');
-  if (bottomBtns) { bottomBtns.style.display = 'none'; bottomBtns.innerHTML = ''; }
-  showLogPanel();
-  showLiveLeadsPanel();
-  updateStatusBar('Searching. This usually takes a few minutes.', true);
-  document.getElementById('agent-log-container').scrollIntoView({ behavior: 'smooth', block: 'start' });
-  setStatus('searching', 'Searching…');
-  appendLog('info', isResearch
-    ? `Re-searching ${category} in ${location}${country ? ', ' + country : ''} — excluding ${payload.exclude_names.length} already found…`
-    : `Starting AI search: ${category} in ${location}${country ? ', ' + country : ''}…`);
-
   try {
+    state.starting = true;
+    document.getElementById('start-btn').disabled = true;
+    // Pressed straight after typing: find the place first, but never hold the search up for it.
+    if (!pickerState.lat && MAPS_MODE !== 'google') await Promise.race([geocodeTypedLocation(), new Promise(r => setTimeout(r, 4000))]);
+
+    const payload = {
+      category, location, country, zip, street,
+      radius_km, count,
+      lat: pickerState.lat || null,
+      lng: pickerState.lng || null,
+      no_website_only: noWebsiteOnly,
+      ai_mode: aiMode,
+      exclude_names: isResearch ? Array.from(state.researchExcludeNames) : [],
+      skip_seen: !!(document.getElementById('skip-seen') && document.getElementById('skip-seen').checked),
+      mode: searchMode,
+      fresh: !!(document.getElementById('fresh-results') && document.getElementById('fresh-results').checked),
+    };
+
+    document.getElementById('location-suggestions').classList.remove('open');
+    showRunning(!isResearch);
+    document.getElementById('agent-log-container').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    appendLog('info', isResearch
+      ? `Re-searching ${category} in ${location}${country ? ', ' + country : ''} — excluding ${payload.exclude_names.length} already found…`
+      : `Starting AI search: ${category} in ${location}${country ? ', ' + country : ''}…`);
+
     const res = await apiFetch('/api/searches', { method: 'POST', body: JSON.stringify(payload) });
     if (!res.ok) {
       const errBody = await res.json().catch(() => ({}));
@@ -2941,19 +2961,58 @@ async function startSearch(opts = {}) {
         showToast('info', '🔁', 'Remembering past searches (always-new results) is a Starter & Pro feature.');
       }
     }
-    if (!finishedSearchIds.has(search.id || search._id)) state.activeSearchId = search.id || search._id;
+    state.onScreen = search.id || search._id;
+    if (!finishedSearchIds.has(state.onScreen)) state.activeSearchId = state.onScreen;
     document.getElementById('start-btn').disabled = false; // never a silent dead button — startSearch() explains if one is running
     upsertSearch(search);
     appendLog('success', 'Search started');
     updateBadge();
   } catch (e) {
     appendLog('error', `Failed to start search: ${e.message}`);
-    showToast('error', '❌', e.message);
+    showToast('error', '❌', e.status ? e.message : 'Could not start the search. Check your connection and try again.');
     if (e.status === 402 && !(state.currentUser && state.currentUser.isOwner)) setTimeout(() => openUpgrade(), 600); // out of searches → show the plans
     document.getElementById('start-btn').disabled = false;
     setStatus(state.wsConnected ? 'connected' : 'disconnected', state.wsConnected ? 'Connected' : 'Disconnected');
     hideLogPanel();
+    state.starting = false;
+    if (e.status === 401) checkAuth();
+    if (e.status === 409) resumeRunning(); // one is already running, perhaps on another device: show it
+  } finally { state.starting = false; }
+}
+
+// The progress panel for a search that is running now.
+function showRunning(clean) {
+  const sb = document.getElementById('stop-btn'); sb.disabled = false; sb.textContent = '■ Stop Search';
+  document.getElementById('cost-line').style.display = 'none';
+  userScrolledDuringSearch = false; // give the completion auto-scroll a fresh chance on every run
+  if (clean) {
+    clearLog();
+    document.getElementById('live-lead-count').textContent = '0';
+    document.getElementById('live-leads-grid').innerHTML = '';
   }
+  // The buttons of the previous search go. They come back in showExportButtons() when done.
+  for (const id of ['export-btns', 'post-search-actions']) { const el = document.getElementById(id); el.style.display = 'none'; el.innerHTML = ''; }
+  showLogPanel();
+  showLiveLeadsPanel();
+  updateStatusBar('Searching. This usually takes a few minutes.', true);
+  setStatus('searching', 'Searching…');
+}
+
+// A search that was already running: started before a reload (phones often drop
+// a page in the background), in another tab, on another device, or by Claude.
+async function resumeRunning() {
+  if (state.activeSearchId || state.starting) return;
+  try {
+    const r = await apiFetch('/api/searches'); if (!r.ok) return;
+    state.allSearches = (await r.json()).map(normalizeSearch);
+  } catch (_) { return; }
+  const running = state.allSearches.find(s => s.status === 'running');
+  if (!running || state.activeSearchId || state.starting) return;
+  state.activeSearchId = state.onScreen = running.id;
+  showRunning(true);
+  startEvent({ type: 'search_started' });
+  if (state.currentPage === 'new-search') document.getElementById('agent-log-container').scrollIntoView({ block: 'start' });
+  resyncActiveSearch();
 }
 
 // "Research this area" — same pin/category/radius, but excludes everything
@@ -3003,11 +3062,11 @@ function handleSearchStarted(search) {
   if (!search) return;
   normalizeSearch(search);
   const id = search.id || search._id;
-  state.activeSearchId = id;
   upsertSearch(search);
+  if (finishedSearchIds.has(id)) return;
+  if (!state.starting && state.onScreen !== id) showRunning(true); // started somewhere else
+  state.activeSearchId = state.onScreen = id;
   appendLog('success', 'Agent started — scanning businesses…');
-  showLogPanel();
-  showLiveLeadsPanel();
 }
 
 const finishedSearchIds = new Set();
@@ -3046,11 +3105,11 @@ async function resyncActiveSearch() {
     const s = await r.json();
     if (state.activeSearchId !== id) return;
     for (const l of (s.leads || [])) {
-      if (!state.allLeads.some(x => (x.id || x._id) === l.id)) handleLeadFound({ ...l, searchId: id });
+      if (!document.getElementById(`card-${l.id}`)) handleLeadFound({ ...l, searchId: id });
     }
     if (s.status === 'done') handleSearchComplete(id, (s.leads || []).length, false, false);
     else if (s.status === 'stopped') handleSearchStopped(id, (s.leads || []).length);
-    else if (s.status === 'error') handleSearchError(id, 'the search was interrupted (it was not charged)');
+    else if (s.status === 'error') handleSearchError(id, 'Something went wrong on our side. This search was not counted. Please try again.');
     const end = { done: 'search_complete', stopped: 'search_stopped', error: 'search_error' }[s.status];
     if (end) startEvent({ type: end, total: (s.leads || []).length });
   } catch (_) { /* offline — try again next time */ } finally { resyncing = false; }
@@ -3061,18 +3120,20 @@ document.addEventListener('visibilitychange', () => { if (!document.hidden) resy
 function handleSearchComplete(searchId, total, researchMode, noNewResults) {
   if (alreadyFinished(searchId)) return; // reconnect-resync and the live message can both report the same end
   showFinalCost(searchId, total);
+  const none = `Nothing ${researchMode ? 'new ' : ''}found here.${state.currentUser && state.currentUser.isOwner ? '' : ' This search was not counted.'} Try a bigger distance or another kind of business.`;
   appendLog('success', researchMode ? `Re-search complete! Found ${total} new leads.` : `Search complete! Found ${total} leads.`);
   document.getElementById('start-btn').disabled = false;
   setStatus('connected', 'Connected');
-  updateStatusBar(`Done — ${total} lead${total !== 1 ? 's' : ''} found`, false);
+  updateStatusBar(total ? `Done — ${total} lead${total !== 1 ? 's' : ''} found` : none, false);
   state.activeSearchId = null;
   updateSearchStatus(searchId, 'done', total);
-  showToast('success', '✅', researchMode ? `Re-search complete! ${total} new leads found.` : `Search complete! ${total} leads found.`);
-  showExportButtons(searchId, { researchMode, noNewResults });
+  if (!total) showToast('info', 'ℹ️', none);
+  else showToast('success', '✅', researchMode ? `Re-search complete! ${total} new leads found.` : `Search complete! ${total} leads found.`);
+  showExportButtons(searchId, { researchMode, noNewResults, total });
   updateBadge();
   if (state.currentPage === 'all-leads') renderLeadsTable();
   if (state.currentPage === 'analytics') renderAnalytics();
-  checkAuth(); // refresh usage bar + AI-mode remaining count — this search just consumed quota
+  refreshAccount(); // usage bar + AI searches left
 }
 
 function handleSearchError(searchId, error) {
@@ -3080,10 +3141,11 @@ function handleSearchError(searchId, error) {
   appendLog('error', `Search error: ${error}`);
   document.getElementById('start-btn').disabled = false;
   setStatus('connected', 'Connected');
-  updateStatusBar(`Error: ${error}`, false);
+  updateStatusBar(error, false);
   state.activeSearchId = null;
   updateSearchStatus(searchId, 'error');
-  showToast('error', '❌', `Search failed: ${error}`);
+  showToast('error', '❌', error);
+  refreshAccount();
 }
 
 function handleSearchStopped(searchId, total) {
@@ -3097,7 +3159,8 @@ function handleSearchStopped(searchId, total) {
   state.activeSearchId = null;
   updateSearchStatus(searchId, 'stopped', count);
   showToast('info', 'ℹ️', `Search stopped — ${count} lead${count !== 1 ? 's' : ''} saved.`);
-  if (count > 0) showExportButtons(searchId, { researchMode: false, noNewResults: false });
+  if (count > 0) showExportButtons(searchId, { researchMode: false, noNewResults: false, total: count });
+  refreshAccount();
 }
 
 function handleLeadFound(lead) {
@@ -3108,13 +3171,12 @@ function handleLeadFound(lead) {
   if (exists >= 0) state.allLeads[exists] = lead;
   else state.allLeads.unshift(lead);
 
-  const count = parseInt(document.getElementById('live-lead-count').textContent) + 1;
-  document.getElementById('live-lead-count').textContent = count;
-
-  const grid = document.getElementById('live-leads-grid');
-  const card = buildLeadCard(lead);
-  grid.prepend(card);
   updateBadge();
+
+  const grid = document.getElementById('live-leads-grid'), shown = document.getElementById(`card-${id}`), card = buildLeadCard(lead);
+  if (shown) return shown.replaceWith(card); // the live message and a catch-up can both bring it
+  grid.prepend(card);
+  document.getElementById('live-lead-count').textContent = grid.children.length;
   appendLog('success', `Lead found: ${lead.businessName || lead.name}`);
 }
 
@@ -3209,10 +3271,11 @@ function updateStatusBar(text, spinning = true) {
 }
 
 function showExportButtons(searchId, opts = {}) {
+  if (!opts.total && !opts.noNewResults) return; // nothing to download or to continue from
   const buttonsHtml = `
     <button class="btn btn-amber btn-sm" type="button" onclick="researchThisArea(false)" title="Search this exact area again, skipping everything already found">🔁 Re-search</button>
-    <a class="btn btn-ghost btn-sm" href="/api/export/${searchId}/excel" target="_blank">📥 Export Excel</a>
-    <a class="btn btn-ghost btn-sm" href="/api/export/${searchId}/pdf" target="_blank">📄 Export PDF</a>
+    ${opts.total ? `<a class="btn btn-ghost btn-sm" href="/api/export/${searchId}/excel" target="_blank">📥 Export Excel</a>
+    <a class="btn btn-ghost btn-sm" href="/api/export/${searchId}/pdf" target="_blank">📄 Export PDF</a>` : ''}
   `;
   const noNewHtml = opts.noNewResults ? `
     <div style="width:100%;margin-top:10px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--radius);background:rgba(255,255,255,0.03);font-size:13px;color:var(--text-dim);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
@@ -3436,6 +3499,7 @@ function pickAllLeads() {
 }
 
 function renderLeadsTable() {
+  if (state.leadsView === 'map') renderLeadsMap(); // the filters and the search box work on the map too
   const tbody = document.getElementById('leads-tbody');
   const empty = document.getElementById('leads-empty');
   const table = document.getElementById('leads-table');
@@ -3448,7 +3512,7 @@ function renderLeadsTable() {
   if (filterVal === 'no-website') leads = leads.filter(l => l.websiteStatus === 'none' || !l.websiteStatus);
   else if (filterVal === 'score7') leads = leads.filter(l => (l.aiScore ?? l.score ?? 0) >= 7);
   else if (['new','contacted','replied','converted','skipped'].includes(filterVal))
-    leads = leads.filter(l => (l.status || 'new') === filterVal);
+    leads = leads.filter(l => uiStatus(l.status) === filterVal);
 
   // Search
   if (searchVal) {
@@ -3500,7 +3564,7 @@ function renderLeadsTable() {
       <td class="td-dim truncate" style="max-width:140px;">${lead.email ? `<a href="mailto:${escHtml(lead.email)}" onclick="event.stopPropagation()" style="color:var(--blue)">${escHtml(lead.email)}</a>` : '–'}</td>
       <td class="td-dim">${(() => { const h = lead.instagram || lead.instagramHandle || lead.instagram_handle; return h ? `@${escHtml(String(h).replace('@',''))}` : '–'; })()}</td>
       <td class="td-dim">${(() => { const t = lead.tiktokHandle || lead.tiktok_handle; return t ? `🎵 @${escHtml(String(t).replace('@',''))}` : '–'; })()}</td>
-      <td class="td-dim">${(() => { const u = lead.linkedin || lead.linkedinCompanyUrl || lead.linkedin_company_url; return u ? `<a href="${escHtml(u)}" target="_blank" onclick="event.stopPropagation()" style="color:var(--blue)">Link</a>` : '–'; })()}</td>
+      <td class="td-dim">${(() => { const u = safeUrl(lead.linkedin || lead.linkedinCompanyUrl || lead.linkedin_company_url); return u ? `<a href="${escHtml(u)}" target="_blank" onclick="event.stopPropagation()" style="color:var(--blue)">Link</a>` : '–'; })()}</td>
       <td>${statusChipHtml(status)}</td>
       <td><div class="td-actions" onclick="event.stopPropagation()">
         <a class="btn btn-ghost btn-xs" href="${googleSearchUrl(lead)}" target="_blank" rel="noopener">🔎 Google</a>
@@ -3572,14 +3636,14 @@ function openLeadModal(id) {
   const name = lead.businessName || lead.name || 'Unknown';
   const score = lead.aiScore ?? lead.score ?? 0;
   const mktScore = lead.marketingScore ?? lead.mktScore ?? 0;
-  const status = lead.status || 'new';
+  const status = uiStatus(lead.status);
   const wsStatus = lead.websiteStatus || 'none';
 
   document.getElementById('modal-biz-name').textContent = name;
   document.getElementById('modal-biz-sub').textContent =
     `${lead.category || ''}${lead.city ? ' · ' + lead.city : ''}${lead.country ? ' · ' + lead.country : ''}`;
 
-  const photoSrc = lead.photo_url || lead.photoUrl || '';
+  const photoSrc = safeUrl(lead.photo_url || lead.photoUrl), mapsHref = safeUrl(lead.mapsUrl || lead.googleMapsUrl), siteHref = safeUrl(lead.website);
 
   const body = document.getElementById('modal-body');
   body.innerHTML = `
@@ -3628,7 +3692,7 @@ function openLeadModal(id) {
         </div>
         <div class="detail-item">
           <div class="detail-label">Google Maps</div>
-          <div class="detail-value">${lead.mapsUrl || lead.googleMapsUrl ? `<a href="${escHtml(lead.mapsUrl||lead.googleMapsUrl)}" target="_blank">📍 Open Maps</a>` : '–'}</div>
+          <div class="detail-value">${mapsHref ? `<a href="${escHtml(mapsHref)}" target="_blank">📍 Open Maps</a>` : '–'}</div>
         </div>
         <div class="detail-item">
           <div class="detail-label">Search on Google</div>
@@ -3637,7 +3701,7 @@ function openLeadModal(id) {
         <div class="detail-item">
           <div class="detail-label">Website</div>
           <div class="detail-value">
-            ${lead.website ? `<a href="${escHtml(lead.website)}" target="_blank">${escHtml(lead.website)}</a>` : ''}
+            ${siteHref ? `<a href="${escHtml(siteHref)}" target="_blank">${escHtml(lead.website)}</a>` : escHtml(lead.website)}
             ${wsBadgeHtml(wsStatus)}
           </div>
         </div>
@@ -3649,9 +3713,9 @@ function openLeadModal(id) {
           <div class="detail-label">Instagram</div>
           <div class="detail-value">${(()=>{
             const h = (lead.instagram_handle||lead.instagramHandle||lead.instagram||'').replace('@','');
-            const url = lead.instagram_url||lead.instagramUrl||'';
+            const url = safeUrl(lead.instagram_url||lead.instagramUrl);
             if (!h && !url) return '<span class="text-dim">–</span>';
-            const link = url || `https://instagram.com/${h}`;
+            const link = url || `https://instagram.com/${encodeURIComponent(h)}`;
             return `<a href="${escHtml(link)}" target="_blank">@${escHtml(h||'instagram')}</a>`;
           })()}</div>
         </div>
@@ -3659,16 +3723,16 @@ function openLeadModal(id) {
           <div class="detail-label">TikTok</div>
           <div class="detail-value">${(()=>{
             const h = (lead.tiktok_handle||lead.tiktokHandle||'').replace('@','');
-            const url = lead.tiktok_url||lead.tiktokUrl||'';
+            const url = safeUrl(lead.tiktok_url||lead.tiktokUrl);
             if (!h && !url) return '<span class="text-dim">–</span>';
-            const link = url || `https://www.tiktok.com/@${h}`;
+            const link = url || `https://www.tiktok.com/@${encodeURIComponent(h)}`;
             return `<a href="${escHtml(link)}" target="_blank">🎵 @${escHtml(h||'tiktok')}</a>`;
           })()}</div>
         </div>
         <div class="detail-item">
           <div class="detail-label">LinkedIn</div>
           <div class="detail-value">${(()=>{
-            const url = lead.linkedin_company_url||lead.linkedinCompanyUrl||lead.linkedin||'';
+            const url = safeUrl(lead.linkedin_company_url||lead.linkedinCompanyUrl||lead.linkedin);
             return url ? `<a href="${escHtml(url)}" target="_blank">Company LinkedIn ↗</a>` : '<span class="text-dim">–</span>';
           })()}</div>
         </div>
@@ -3678,7 +3742,7 @@ function openLeadModal(id) {
     <!-- Owner -->
     ${(()=>{
       const oName = lead.linkedin_owner_name||lead.ownerName||'';
-      const oUrl = lead.linkedin_owner_url||lead.ownerLinkedinUrl||lead.ownerLinkedin||'';
+      const oUrl = safeUrl(lead.linkedin_owner_url||lead.ownerLinkedinUrl||lead.ownerLinkedin);
       if (!oName && !oUrl) return '';
       return `<div>
       <div class="section-label">Owner</div>
@@ -3709,7 +3773,7 @@ function openLeadModal(id) {
     <div>
       <div class="section-label">Outreach Message</div>
       <div class="outreach-wrap">
-        <textarea id="modal-outreach" rows="4">${escHtml(lead.outreachMessage || lead.message || '')}</textarea>
+        <textarea id="modal-outreach" rows="4" maxlength="5000">${escHtml(lead.outreachMessage || lead.message || '')}</textarea>
         <button class="msg-b go owner-send" type="button" onclick="sendFromModal()" style="margin-top:8px;">Send WhatsApp</button>
         <div class="msg-dim owner-send" style="margin:6px 0;">Leave the box empty to use your usual message. You see it before anything is sent.</div>
         <div class="outreach-actions">
@@ -3744,7 +3808,7 @@ function openLeadModal(id) {
     <!-- Notes -->
     <div>
       <div class="section-label">Notes</div>
-      <textarea id="modal-notes" rows="3" placeholder="Add internal notes…">${escHtml(lead.notes || '')}</textarea>
+      <textarea id="modal-notes" rows="3" maxlength="5000" placeholder="Add internal notes…">${escHtml(lead.notes || '')}</textarea>
     </div>
   `;
 
@@ -3767,7 +3831,7 @@ function selectModalStatus(s) {
 
 function copyOutreach() {
   const txt = document.getElementById('modal-outreach').value;
-  navigator.clipboard.writeText(txt).then(() => showToast('success', '📋', 'Copied to clipboard!'));
+  navigator.clipboard.writeText(txt).then(() => showToast('success', '📋', 'Copied to clipboard!'), () => { document.getElementById('modal-outreach').select(); document.execCommand('copy'); showToast('success', '📋', 'Copied to clipboard!'); });
 }
 
 async function sendFromModal() {
@@ -3783,48 +3847,34 @@ async function sendFromModal() {
 async function saveLeadChanges() {
   const id = state.editingLeadId;
   if (!id) return;
-  const statusEl = document.querySelector('#modal-status-select .status-opt.sel');
-  const status = statusEl ? statusEl.textContent.toLowerCase() : 'new';
+  const lead = state.allLeads.find(l => (l.id || l._id) === id) || {};
+  const picked = document.querySelector('#modal-status-select .status-opt.sel');
+  const status = picked ? picked.textContent.toLowerCase() : 'new';
   const outreachMessage = document.getElementById('modal-outreach').value;
   const notes = document.getElementById('modal-notes').value;
-
-  // Server expects outreach_message (DB column name); send both for safety.
-  const payload = { status, outreach_message: outreachMessage, outreachMessage, notes };
-  try {
-    const res = await apiFetch(`/api/leads/${id}`, { method: 'PUT', body: JSON.stringify(payload) });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    const updated = await res.json();
-    const idx = state.allLeads.findIndex(l => (l.id || l._id) === id);
-    if (idx >= 0) state.allLeads[idx] = { ...state.allLeads[idx], ...updated };
-    showToast('success', '✅', 'Lead updated successfully.');
-    closeLeadModal();
-    if (state.currentPage === 'all-leads') renderLeadsTable();
-  } catch (e) {
-    // Optimistic update on network error
-    const idx = state.allLeads.findIndex(l => (l.id || l._id) === id);
-    if (idx >= 0) state.allLeads[idx] = { ...state.allLeads[idx], ...payload };
-    showToast('warn', '⚠️', 'Saved locally (server unreachable).');
-    closeLeadModal();
-    if (state.currentPage === 'all-leads') renderLeadsTable();
-  }
+  const changes = { outreach_message: outreachMessage, notes };
+  if (status !== uiStatus(lead.status)) changes.status = status;
+  const r = await apiFetch(`/api/leads/${id}`, { method: 'PUT', body: JSON.stringify(changes) }).catch(() => null);
+  if (!r || !r.ok) return showToast('error', '⚠️', (r && (await r.json().catch(() => ({}))).error) || 'Not saved. Check your connection and press Save again.'); // stays open, nothing typed is lost
+  Object.assign(lead, changes, { outreachMessage });
+  showToast('success', '✅', 'Saved.');
+  closeLeadModal();
+  if (state.currentPage === 'all-leads') renderLeadsTable();
 }
 
 async function deleteLeadFromModal() {
-  const id = state.editingLeadId;
-  if (!id) return;
-  if (!confirm('Delete this lead permanently?')) return;
-  await deleteLead(id);
-  closeLeadModal();
+  if (state.editingLeadId && await deleteLead(state.editingLeadId)) closeLeadModal();
 }
 
 async function deleteLead(id) {
-  try {
-    await apiFetch(`/api/leads/${id}`, { method: 'DELETE' });
-  } catch {}
+  if (!confirm('Delete this lead permanently?')) return false;
+  const r = await apiFetch(`/api/leads/${id}`, { method: 'DELETE' }).catch(() => null);
+  if (!r || !(r.ok || r.status === 404)) { showToast('error', '⚠️', 'Not deleted. Check your connection and try again.'); return false; }
   state.allLeads = state.allLeads.filter(l => (l.id || l._id) !== id);
   showToast('info', '🗑', 'Lead deleted.');
   updateBadge();
   if (state.currentPage === 'all-leads') renderLeadsTable();
+  return true;
 }
 
 // ============================================================
@@ -3926,20 +3976,23 @@ function findMoreFromHistory(id) {
 
 async function deleteSearch(id) {
   if (!confirm('Delete this search and its leads?')) return;
-  try {
-    await apiFetch(`/api/searches/${id}`, { method: 'DELETE' });
-  } catch {}
+  const r = await apiFetch(`/api/searches/${id}`, { method: 'DELETE' }).catch(() => null);
+  if (!r || !(r.ok || r.status === 404)) return showToast('error', '⚠️', 'Not deleted. Check your connection and try again.');
   state.allSearches = state.allSearches.filter(s => (s.id || s._id) !== id);
+  state.allLeads = state.allLeads.filter(l => (l.searchId || l.search_id) !== id);
+  updateBadge();
   showToast('info', '🗑', 'Search deleted.');
   renderHistory();
 }
 
 async function stopSearchById(id) {
   try {
-    await apiFetch(`/api/searches/${id}/stop`, { method: 'POST' });
-    showToast('info', 'ℹ️', 'Stop requested.');
-  } catch (e) {
-    showToast('error', '❌', `Failed: ${e.message}`);
+    const r = await apiFetch(`/api/searches/${id}/stop`, { method: 'POST' });
+    if (!r.ok) throw new Error();
+    showToast('info', 'ℹ️', 'Stopping…');
+    if (id === state.activeSearchId) setTimeout(resyncActiveSearch, 1200); else setTimeout(loadSearchHistory, 1200);
+  } catch (_) {
+    showToast('error', '❌', 'Could not stop it. Check your connection and try again.');
   }
 }
 
@@ -4197,7 +4250,7 @@ function closeOwnerUser() { document.getElementById('owner-user-modal').classLis
 function openOwnerUser(id) {
   const u = ownerUsers.find(x => x.id === id);
   if (!u) return;
-  const paid = u.tier && u.tier !== 'free';
+  const paid = (u.tier && u.tier !== 'free') || u.status === 'lapsed'; // lapsed: PayPal may still be charging them
   document.getElementById('owner-user-title').textContent = u.email;
   document.getElementById('owner-user-sub').textContent = `${u.tier || 'free'} · ${u.status || '—'}${paid && u.period_end ? ' · until ' + fmtDate(u.period_end) : ''}${u.paypal_subscription_id ? ' · PayPal sub' : ''}`;
   const btn = (label, fn, danger) => `<button class="btn ${danger ? 'btn-ghost' : 'btn-ghost'}" style="justify-content:flex-start;${danger ? 'color:var(--red);' : ''}" onclick="${fn}">${label}</button>`;
@@ -4364,7 +4417,7 @@ function loadOwnerAIUsage() {
       <div style="font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.4px;margin:12px 0 6px;">Requests per hour (last 48h)</div>
       <div style="display:flex;align-items:flex-end;gap:2px;height:64px;border-bottom:1px solid var(--border);">${bars || '<span style="font-size:12px;">No data yet</span>'}</div>
       <div id="owner-mode-stats" style="margin-top:12px;"></div>
-      <div style="font-size:11.5px;margin-top:8px;">You get an email (if Gmail is set up) and a 🚨 line in the Railway log when one hour goes above ${fmt(u.alertLimits.requestsPerHour)} requests or ${fmt(u.alertLimits.tokensPerHour)} tokens. Change with AI_ALERT_REQUESTS_PER_HOUR / AI_ALERT_TOKENS_PER_HOUR.</div>`;
+      <div style="font-size:11.5px;margin-top:8px;">You get an email (if email is set up) and a 🚨 line in the Railway log when one hour goes above ${fmt(u.alertLimits.requestsPerHour)} requests or ${fmt(u.alertLimits.tokensPerHour)} tokens. Change with AI_ALERT_REQUESTS_PER_HOUR / AI_ALERT_TOKENS_PER_HOUR.</div>`;
     loadOwnerModeStats();
   }).catch(e => { el.textContent = 'Could not load AI usage: ' + e.message; });
 }
@@ -4432,7 +4485,8 @@ function renderOwnerHealth(health) {
   const m = health.mail || {}, c = health.config || {};
   const setupEl = document.getElementById('owner-setup-status');
   if (setupEl) setupEl.innerHTML = [
-    healthRow(!!m.configured, 'Email sending', m.configured ? 'on — ' + m.from : 'OFF — set GMAIL_APP_PASSWORD (no password-reset or reply emails until then)'),
+    healthRow(!!m.configured && m.working !== false, 'Email sending', !m.configured ? 'OFF. Add BREVO_API_KEY in Railway. Until then nobody can reset a password by email.' : m.working === false ? 'NOT working: ' + m.error : (m.working ? 'on, from ' : 'set, not checked yet, from ') + m.from),
+    ...(health.storage ? [healthRow(health.storage.freeMb == null || health.storage.freeMb > 200, 'Space for data', `database ${health.storage.usedMb} MB${health.storage.freeMb == null ? '' : `, ${health.storage.freeMb.toLocaleString()} MB free`}`)] : []),
     healthRow(!!c.appUrlSet, 'Public app URL', c.appUrlSet ? 'set' : 'not set — set APP_URL so reset links point at your site'),
     healthRow(!!c.ownerPasswordSet, 'Owner password variable', c.ownerPasswordSet ? 'set' : 'OWNER_PASSWORD not set'),
     healthRow(true, 'Session secret', c.sessionSecretFromEnv ? 'from SESSION_SECRET' : 'auto-generated on disk (fine while the disk persists)'),
@@ -4506,6 +4560,12 @@ function escHtml(str) {
     .replace(/'/g, '&#039;');
 }
 
+// Links come from map data anyone can edit: only ever open a web address.
+function safeUrl(u) {
+  u = String(u || '').trim();
+  return /^https?:\/\//i.test(u) ? u : /^[\w-]+(\.[\w-]+)+([\/?#]|$)/.test(u) ? 'https://' + u : '';
+}
+
 function capitalize(str) {
   return str ? str.charAt(0).toUpperCase() + str.slice(1) : '';
 }
@@ -4531,7 +4591,10 @@ function wsBadgeHtml(status) {
   return `<span class="ws-badge ${cls}">${label}</span>`;
 }
 
+// Claude marks a business "rejected" (never contact). People see it as Skipped.
+const uiStatus = s => (s === 'rejected' ? 'skipped' : s || 'new');
 function statusChipHtml(status) {
+  status = uiStatus(status);
   const map = {
     new:       'status-new',
     contacted: 'status-contacted',
@@ -4582,7 +4645,7 @@ function showToast(type, icon, message) {
 // ============================================================
 //  LOCATION AUTOCOMPLETE
 // ============================================================
-let locationACTimer = null;
+let locationACTimer = null, suggestionsAt = 0;
 
 document.getElementById('location-input').addEventListener('input', function(e) {
   // With More options closed, an old country, postcode or pin is out of sight.
@@ -4598,53 +4661,64 @@ document.getElementById('location-input').addEventListener('input', function(e) 
 });
 
 document.getElementById('location-input').addEventListener('blur', function() {
-  setTimeout(closeLocationSuggestions, 200);
+  const left = Date.now();
+  setTimeout(() => { if (suggestionsAt <= left) closeLocationSuggestions(); }, 200); // not a list opened since
 });
+document.getElementById('location-input').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === 'Escape') closeLocationSuggestions(); });
 
+// Two sources, each for what it allows and does well. While you type, Photon
+// suggests cities and districts. Once you finish, OpenStreetMap finds the exact
+// place (it knows small areas far better, but forbids being asked on every key).
+const tidyPlace = v => String(v || '').replace(/\s+(governorate|region|province|emirate|division|municipality)$/i, '').trim();
+function makePlace(name, near, rest, country, zip, lat, lng) {
+  near = tidyPlace(near);
+  const display = near && !tidyPlace(name).toLowerCase().includes(near.toLowerCase()) ? `${name}, ${near}` : name;
+  return { display, sub: rest.concat(country).filter((x, i, all) => x && all.indexOf(x) === i && !display.includes(tidyPlace(x))).join(', '), country: country || '', zip: zip || '', lat: +lat, lng: +lng };
+}
+// Places near where you search come first ("Al Malqa" is in many cities).
+const nearMe = () => [pickerState, myHome, state.allSearches.find(x => x.lat)].find(x => x && x.lat);
 async function fetchLocationSuggestions(query) {
   try {
-    const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(query)}&format=json&limit=5&addressdetails=1`;
-    const res = await fetch(url, { headers: { 'Accept-Language': 'en' } });
-    const data = await res.json();
+    const near = nearMe();
+    const res = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&limit=8&lang=en&layer=city&layer=district${near ? `&lat=${near.lat}&lon=${near.lng}` : ''}`, { signal: AbortSignal.timeout(5000) });
+    const found = (await res.json()).features.filter(f => f.properties.name && /^(city|district)$/.test(f.properties.type)).map(({ properties: p, geometry: { coordinates: [lng, lat] } }) =>
+      makePlace(p.name, p.type === 'city' ? '' : p.city || p.county || p.state, [p.state], p.country, p.postcode, lat, lng));
     const box = document.getElementById('location-input');
-    if (!data.length || document.activeElement !== box || box.value.trim() !== query) { closeLocationSuggestions(); return; } // answered too late
-    showLocationSuggestions(data);
+    if (document.activeElement !== box || box.value.trim() !== query) return; // answered too late
+    showLocationSuggestions(found.filter((p, i) => found.findIndex(x => x.display + x.sub === p.display + p.sub) === i).slice(0, 5));
   } catch { closeLocationSuggestions(); }
 }
 
-function showLocationSuggestions(results) {
+function showLocationSuggestions(places) {
   const box = document.getElementById('location-suggestions');
-  box.innerHTML = results.map((r, i) => {
-    const city = r.address?.city || r.address?.town || r.address?.village || r.address?.county || '';
-    const country = r.address?.country || '';
-    const zip = r.address?.postcode || '';
-    const mainName = city || r.display_name.split(',')[0];
-    const sub = [zip, country].filter(Boolean).join(', ');
-    const displayVal = city || r.display_name.split(',').slice(0,2).join(', ');
-    return `<div class="loc-suggestion" data-idx="${i}" data-display="${escHtml(displayVal)}" data-country="${escHtml(country)}" data-zip="${escHtml(zip)}" data-lat="${r.lat}" data-lng="${r.lon}">
-      <div class="loc-suggestion-name">${escHtml(mainName)}</div>
-      ${sub ? `<div class="loc-suggestion-sub">${escHtml(sub)}</div>` : ''}
-    </div>`;
-  }).join('');
-  box.querySelectorAll('.loc-suggestion').forEach(el => {
-    el.addEventListener('click', () => {
-      selectLocation(el.dataset.display, el.dataset.country, el.dataset.zip, parseFloat(el.dataset.lat), parseFloat(el.dataset.lng));
-    });
-  });
+  if (!places.length) return closeLocationSuggestions();
+  box.innerHTML = places.map((p, i) => `<div class="loc-suggestion" data-idx="${i}">
+      <div class="loc-suggestion-name">${escHtml(p.display)}</div>
+      ${p.sub ? `<div class="loc-suggestion-sub">${escHtml(p.sub)}</div>` : ''}
+    </div>`).join('') + '<div class="loc-credit">Places © OpenStreetMap contributors</div>';
+  box.querySelectorAll('.loc-suggestion').forEach(el => el.addEventListener('click', () => selectLocation(places[el.dataset.idx])));
   box.classList.add('open');
+  suggestionsAt = Date.now();
 }
 
-function selectLocation(display, country, zip, lat, lng) {
-  document.getElementById('location-input').value = display;
-  if (country && !document.getElementById('country-input').value.trim()) {
-    document.getElementById('country-input').value = country;
-  }
-  if (zip && !document.getElementById('zip-input').value.trim()) {
-    document.getElementById('zip-input').value = zip;
-  }
-  if (lat && lng) setPickerLocation(lat, lng, display);
+function selectLocation(p) {
+  document.getElementById('location-input').value = p.display;
+  if (p.country) document.getElementById('country-input').value = p.country;
+  setPickerLocation(p.lat, p.lng, p.display);
+  showWhere(p);
   closeLocationSuggestions();
 }
+
+// One line under the box: which place will really be searched.
+let typedPlaces = [];
+function showWhere(p, guessed) {
+  document.getElementById('where-status').innerHTML = p === undefined ? ''
+    : !p ? 'Could not find this place on the map. Check the spelling, or add the city.'
+    : `📍 ${escHtml([p.display, p.sub].filter(Boolean).join(', '))}${p.wide ? '. That is a big area. Add a city or district to get results close together.' : ''}${guessed && typedPlaces.length > 1 ? ' <button type="button" class="link-btn" id="where-other">Not this one?</button>' : ''}${p.lat ? ' <span class="loc-credit">© OpenStreetMap</span>' : ''}`;
+  const other = document.getElementById('where-other');
+  if (other) other.onclick = () => showLocationSuggestions(typedPlaces);
+}
+document.addEventListener('click', e => { if (!e.target.closest('.location-wrap')) closeLocationSuggestions(); });
 
 function closeLocationSuggestions() {
   document.getElementById('location-suggestions').classList.remove('open');
@@ -4699,6 +4773,7 @@ function lockPickerPin(label) {
   const radiusTxt = radiusEl ? radiusEl.options[radiusEl.selectedIndex]?.text || '' : '';
   const where = label || `${(+pickerState.lat).toFixed(4)}, ${(+pickerState.lng).toFixed(4)}`;
   updatePickerStatus(`📍 Point zero locked — searching from ${where}${radiusTxt ? ' (≤' + radiusTxt + ')' : ''}`);
+  showWhere({ display: where });
   const clearLink = document.getElementById('picker-clear-pin');
   if (clearLink) clearLink.style.display = '';
 }
@@ -4708,6 +4783,7 @@ function clearPickerPin() {
   const clearLink = document.getElementById('picker-clear-pin');
   if (clearLink) clearLink.style.display = 'none';
   if (gmarker) { gmarker.setMap(null); gmarker = null; }
+  showWhere();
   updatePickerStatus('Type a City / Area, Neighborhood or Zip — the map updates, and you can drag & zoom it freely.');
   if (MAPS_MODE === 'google') { if (pickerQueryText()) gForwardGeocode(pickerQueryText()); }
   else { refreshEmbed(); geocodeTypedLocation(); }
@@ -4757,20 +4833,34 @@ function refreshEmbed() {
   updateOpenLink();
 }
 
-// Geocode the typed location IN THE BROWSER (the user's IP isn't throttled like
-// the server's) and stash the coords as the SEARCH center — this is what makes
-// the search respect the locality even if the backend geocoder is blocked.
+// Look the typed place up IN THE BROWSER (the user's IP isn't throttled like the
+// server's) and use it as the SEARCH centre. Asked once per finished text; if it
+// fails, the server looks the place up itself.
+const lookedUp = new Map();
+async function lookUpPlace(q) {
+  try {
+    const near = nearMe(), box = near ? `&viewbox=${[near.lng - .5, near.lat + .5, near.lng + .5, near.lat - .5].map(v => (+v).toFixed(2))}` : '';
+    const r = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=json&limit=5&addressdetails=1&accept-language=en${box}`, { signal: AbortSignal.timeout(6000) });
+    if (!r.ok) return null;
+    return (await r.json()).map(x => {
+      const a = x.address || {}, name = x.name || String(x.display_name).split(',')[0], [s, n, w, e] = (x.boundingbox || []).map(Number);
+      const p = makePlace(name, a.city || a.town || a.village || a.county || a.state, [a.state], a.country, a.postcode, x.lat, x.lon);
+      p.wide = /^(country|state|region|province)$/.test(x.addresstype) && (n - s > 1 || e - w > 1.5); // Texas, not Singapore
+      p.small = !/^(country|state|region|province|administrative|county|city|town|municipality)$/.test(x.addresstype);
+      return p;
+    });
+  } catch (_) { return null; }
+}
 async function geocodeTypedLocation() {
   const q = pickerQueryText();
-  if (!q) return;
-  try {
-    const data = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=json&limit=1&accept-language=en`, { headers: { 'Accept-Language': 'en' } }).then(r => r.json());
-    if (data && data.length && !pickerState.exact) {
-      pickerState.lat = parseFloat(data[0].lat);
-      pickerState.lng = parseFloat(data[0].lon);
-      updateOpenLink();
-    }
-  } catch {}
+  if (!q || pickerState.exact) return;
+  if (!lookedUp.has(q)) lookedUp.set(q, lookUpPlace(q));
+  const found = await lookedUp.get(q);
+  if (!found) lookedUp.delete(q); // no answer: ask again next time
+  if (!found || pickerQueryText() !== q || pickerState.exact) return;
+  typedPlaces = found;
+  if (found[0] && !found[0].wide) { pickerState.lat = found[0].lat; pickerState.lng = found[0].lng; updateOpenLink(); }
+  showWhere(found[0] || null, true);
 }
 
 // ── Google JS API path (key present) ─────────────────────────────────────────
@@ -4884,17 +4974,36 @@ let pickerRefreshTimer = null;
     if (pickerState.locked) return;
     pickerState.exact = false;
     if (MAPS_MODE !== 'google') { pickerState.lat = null; pickerState.lng = null; }
+    showWhere();
     clearTimeout(pickerRefreshTimer);
     pickerRefreshTimer = setTimeout(() => {
       if (MAPS_MODE === 'google') gForwardGeocode(pickerQueryText());
-      else { refreshEmbed(); geocodeTypedLocation(); }
+      else refreshEmbed();
     }, 600);
   });
+  // Finished typing (Enter, or moved on). A tap on a suggestion comes just after this and wins.
+  el.addEventListener('change', () => { if (MAPS_MODE !== 'google') setTimeout(geocodeTypedLocation, 250); });
 });
 
 // ============================================================
 //  ALL LEADS MAP VIEW
 // ============================================================
+// The map library loads the first time a map is opened, not on every visit.
+let leafletReady = null;
+function withLeaflet(draw) {
+  leafletReady = leafletReady || Promise.all([['link', 'leaflet.css'], ['script', 'leaflet.js']].map(([tag, file]) => new Promise((ok, no) => {
+    const el = document.createElement(tag);
+    if (tag === 'link') { el.rel = 'stylesheet'; el.href = '/vendor/leaflet/' + file; } else el.src = '/vendor/leaflet/' + file;
+    el.onload = ok; el.onerror = no; document.head.appendChild(el);
+  })));
+  return leafletReady.then(draw, () => { leafletReady = null; showToast('error', '⚠️', 'Could not load the map. Check your connection.'); });
+}
+function newMap(id) {
+  document.getElementById(id).innerHTML = '';
+  const map = L.map(id);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors', maxZoom: 19 }).addTo(map);
+  return map;
+}
 let leadsMapInstance = null;
 let leadsMapMarkers = [];
 
@@ -4930,26 +5039,23 @@ function renderLeadsMap() {
   let leads = [...state.allLeads];
   if (filterVal === 'no-website') leads = leads.filter(l => l.websiteStatus === 'none' || !l.websiteStatus);
   else if (filterVal === 'score7') leads = leads.filter(l => (l.aiScore ?? l.score ?? 0) >= 7);
-  else if (['new','contacted','replied','converted','skipped'].includes(filterVal)) leads = leads.filter(l => (l.status || 'new') === filterVal);
+  else if (['new','contacted','replied','converted','skipped'].includes(filterVal)) leads = leads.filter(l => uiStatus(l.status) === filterVal);
   if (searchVal) leads = leads.filter(l => (l.businessName||l.name||'').toLowerCase().includes(searchVal) || (l.category||'').toLowerCase().includes(searchVal));
 
   const mapped = leads.map(l => ({ lead: l, coords: getLeadCoords(l) })).filter(x => x.coords);
   if (!mapped.length) {
-    document.getElementById('leads-map').innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:var(--text-dim);flex-direction:column;gap:12px;background:var(--surface2)"><div style="font-size:36px">🗺️</div><div>No coordinates available yet — run a new search to populate the map</div></div>';
     if (leadsMapInstance) { leadsMapInstance.remove(); leadsMapInstance = null; }
+    document.getElementById('leads-map').innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:var(--text-dim);flex-direction:column;gap:12px;background:var(--surface2)"><div style="font-size:36px">🗺️</div><div>Nothing here has a place on the map yet</div></div>';
     return;
   }
+  withLeaflet(() => drawLeadsMap(mapped));
+}
 
-  if (!leadsMapInstance) {
-    leadsMapInstance = L.map('leads-map', { zoomControl: true });
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-      attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> © <a href="https://carto.com/attributions">CARTO</a>',
-      maxZoom: 19,
-    }).addTo(leadsMapInstance);
-  } else {
-    leadsMapMarkers.forEach(m => m.remove());
-    leadsMapMarkers = [];
-  }
+function drawLeadsMap(mapped) {
+  if (!document.getElementById('leads-map').offsetWidth) return; // left the map while it was loading
+  if (!leadsMapInstance) leadsMapInstance = newMap('leads-map'); else leadsMapInstance.invalidateSize();
+  leadsMapMarkers.forEach(m => m.remove());
+  leadsMapMarkers = [];
 
   const bounds = [];
   mapped.forEach(({ lead, coords }) => {
@@ -4977,7 +5083,7 @@ function renderLeadsMap() {
   } else {
     leadsMapInstance.fitBounds(bounds, { padding: [40, 40] });
   }
-  setTimeout(() => leadsMapInstance.invalidateSize(), 100);
+  setTimeout(() => leadsMapInstance && leadsMapInstance.invalidateSize(), 100);
 }
 
 window.__openLead = function(id) {
@@ -5007,7 +5113,7 @@ function initDetailMap(lead) {
   } else {
     mapEl.style.display = 'none';
     placeholder.style.display = 'flex';
-    const mUrl = lead.mapsUrl || lead.maps_url
+    const mUrl = safeUrl(lead.mapsUrl || lead.maps_url)
       || (lead.name ? `https://www.google.com/maps/search/${encodeURIComponent((lead.name || '') + ' ' + (lead.city || lead.location || ''))}&hl=en` : '');
     if (mUrl) {
       mapsLink.style.display = '';
@@ -5049,21 +5155,18 @@ function renderHistoryMap() {
   const mapped = leads.map(l => ({ lead: l, coords: getLeadCoords(l) })).filter(x => x.coords);
 
   if (!mapped.length) {
-    document.getElementById('hm-leads-map').innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:var(--text-dim);flex-direction:column;gap:12px;background:var(--surface2)"><div style="font-size:32px">🗺️</div><div>No coordinates for these leads</div></div>';
     if (hmMapInstance) { hmMapInstance.remove(); hmMapInstance = null; }
+    document.getElementById('hm-leads-map').innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:var(--text-dim);flex-direction:column;gap:12px;background:var(--surface2)"><div style="font-size:32px">🗺️</div><div>No coordinates for these leads</div></div>';
     return;
   }
+  withLeaflet(() => drawHistoryMap(mapped));
+}
 
-  if (!hmMapInstance) {
-    hmMapInstance = L.map('hm-leads-map');
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
-      attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> © <a href="https://carto.com/attributions">CARTO</a>',
-      maxZoom: 19,
-    }).addTo(hmMapInstance);
-  } else {
-    hmMapMarkers.forEach(m => m.remove());
-    hmMapMarkers = [];
-  }
+function drawHistoryMap(mapped) {
+  if (!document.getElementById('hm-leads-map').offsetWidth) return;
+  if (!hmMapInstance) hmMapInstance = newMap('hm-leads-map'); else hmMapInstance.invalidateSize();
+  hmMapMarkers.forEach(m => m.remove());
+  hmMapMarkers = [];
 
   const bounds = [];
   mapped.forEach(({ lead, coords }) => {
@@ -5086,7 +5189,7 @@ function renderHistoryMap() {
 
   if (bounds.length === 1) hmMapInstance.setView(bounds[0], 15);
   else hmMapInstance.fitBounds(bounds, { padding: [30, 30] });
-  setTimeout(() => hmMapInstance.invalidateSize(), 100);
+  setTimeout(() => hmMapInstance && hmMapInstance.invalidateSize(), 100);
 }
 
 window.__openLeadFromHM = function(id) {
@@ -5145,7 +5248,7 @@ function applyHome(onlyIfEmpty) {
   else {
     const set = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
     set('location-input', r.city); set('street-input', r.neighborhood); set('zip-input', r.zip); set('country-input', r.country);
-    ['location-input'].forEach(id => document.getElementById(id).dispatchEvent(new Event('input')));
+    ['input', 'change'].forEach(t => document.getElementById('location-input').dispatchEvent(new Event(t)));
   }
   const st = document.getElementById('home-status'); if (st && !onlyIfEmpty) st.textContent = '🏠 Home location filled in.';
 }
@@ -5265,6 +5368,7 @@ function openAuthGate(mode, returnTo) {
 
 function closeAuthGate() {
   document.getElementById('auth-gate').style.display = 'none';
+  try { sessionStorage.removeItem('lh_after'); } catch (_) {}
   if (authGateReturnTo === 'landing') {
     document.getElementById('screen-landing').style.display = 'block';
   } else {
@@ -5338,7 +5442,7 @@ async function checkAuth() {
   try {
     const res = await fetch('/api/auth/me');
     const data = await res.json();
-    if (!data.user) { showLanding(); return null; }
+    if (!data.user) { state.currentUser = null; showLanding(); return null; }
     myHome = data.home || null; renderHomeUi();
     enterApp(data.user, data.subscription);
     return data.user;
@@ -5362,23 +5466,35 @@ function enterApp(user, subscription) {
   document.getElementById('auth-gate').style.display = 'none';
   document.getElementById('app').style.display = '';
   document.body.classList.remove('screen-scroll');
-  renderUserInfo(user, subscription);
+  showAccount(user, subscription);
+  if (user.isOwner && !startOpened) setTimeout(() => navigateTo('start')); // after the saved home has loaded
+}
 
+// Plan and usage only. A search that ends while you are signing up must not
+// throw you out of the form, so this never changes the screen.
+async function refreshAccount() {
+  try {
+    const d = await (await fetch('/api/auth/me')).json();
+    if (d.user) showAccount(d.user, d.subscription);
+  } catch (_) { /* offline: the next one catches up */ }
+}
+function showAccount(user, subscription) {
+  renderUserInfo(user, subscription);
   const tier = (subscription && subscription.tier) || 'free';
   state.currentUser = { ...user, tier, subscription };
   applyTierGating(user.isOwner ? 'pro' : tier, subscription, !!user.isOwner); // owner: everything unlocked (the server already bypasses all limits for the owner)
   updateUsageBar();
   applyOwnerUI(!!user.isOwner);
-  if (user.isOwner && !startOpened) setTimeout(() => navigateTo('start')); // after the saved home has loaded
 }
 
 // "Try free" on the landing page, or "continue as guest" from the auth
 // screen — both silently provision a free-tier account, no email/password.
 async function landingTryFree() {
+  if (state.currentUser && await checkAuth()) return pushHistoryScreen('app'); // already in: just go back to the app
   try {
     const res = await fetch('/api/auth/guest', { method: 'POST' });
-    const data = await res.json();
-    if (!data.user) { showToast('error', '❌', 'Could not start a session — try again.'); return; }
+    const data = await res.json().catch(() => ({}));
+    if (!data.user) { showToast('error', '❌', data.error || 'Could not start. Please try again in a minute.'); return; }
     enterApp(data.user, data.subscription);
     init();
     pushHistoryScreen('app'); // so the browser Back button returns to landing instead of leaving the site
@@ -5710,7 +5826,7 @@ function pricingActionHtml(card, currentTier, sub) {
     return `<div style="background:rgba(240,165,0,0.08);color:var(--amber);padding:8px 12px;border-radius:6px;font-size:12px;font-weight:600;text-align:center;margin-bottom:24px;border:1px solid rgba(240,165,0,0.2);">Your current plan</div>`;
   }
   if (cardRank < myRank) {
-    return `<button class="btn btn-ghost" type="button" style="width:100%;margin-bottom:24px;" onclick="cancelSubscription()">Cancel plan to switch</button>`;
+    return `<button class="btn btn-ghost" type="button" style="width:100%;justify-content:center;margin-bottom:24px;" onclick="cancelSubscription()">Cancel plan to switch</button>`;
   }
   return `<div id="paypal-btn-${card.key}" style="margin-bottom:24px;min-height:50px;"></div>`;
 }
@@ -5742,6 +5858,7 @@ async function openUpgrade() {
   const msgEl = document.getElementById('upgrade-msg');
   msgEl.style.display = 'none';
   msgEl.style.color = '';
+  msgEl.textContent = '';
 
   const currentTier = (state.currentUser && state.currentUser.tier) || 'free';
   const currentSub = state.currentUser && state.currentUser.subscription;
@@ -5755,17 +5872,18 @@ async function openUpgrade() {
   catch { msgEl.textContent = 'Could not load the plans. Check your connection and try again.'; msgEl.style.display = 'block'; return; }
   const slots = html => document.querySelectorAll('[id^="paypal-btn-"]').forEach(el => { el.style.minHeight = '0'; el.innerHTML = html; });
   if (!cfg.paymentsOpen && !(cu && cu.isOwner)) {
-    slots('<button class="btn btn-ghost" type="button" style="width:100%;" disabled>Opening soon</button>');
+    slots('<button class="btn btn-ghost" type="button" style="width:100%;justify-content:center;" disabled>Opening soon</button>');
     msgEl.style.color = 'var(--text)';
-    msgEl.textContent = 'Paid plans open soon. Your 5 free searches work now.';
+    const left = cu ? Math.max(0, 5 - ((currentSub && currentSub.searches_used_lifetime) || 0)) : 5;
+    msgEl.innerHTML = `Paid plans open soon. ${left === 5 ? 'Your 5 free searches work now.' : left ? `You still have ${left} free search${left === 1 ? '' : 'es'}.` : 'You have used your 5 free searches.'} <a href="#" onclick="openContactForm();return false;" style="color:var(--amber);font-weight:600;">Tell me when they open</a>`;
     msgEl.style.display = 'block';
     return;
   }
   if (!cu || cu.isGuest) {
-    slots('<button class="btn btn-amber" type="button" style="width:100%;" onclick="document.getElementById(\'upgrade-signup-link\').click()">Create account to choose this</button>');
+    slots('<button class="btn btn-amber" type="button" style="width:100%;justify-content:center;" onclick="document.getElementById(\'upgrade-signup-link\').click()">Create account to choose this</button>');
     msgEl.innerHTML = 'Create a free account first so your plan is saved to <em>you</em>: <a href="#" id="upgrade-signup-link" style="color:var(--amber);font-weight:600;">Sign up / save my leads</a>';
     msgEl.style.display = 'block';
-    document.getElementById('upgrade-signup-link').onclick = (ev) => { ev.preventDefault(); closeUpgrade(); if (cu) openAuthGate('claim', 'app'); else openAuthGate('signup', 'landing'); };
+    document.getElementById('upgrade-signup-link').onclick = (ev) => { ev.preventDefault(); try { sessionStorage.setItem('lh_after', 'plans'); } catch (_) {} closeUpgrade(); if (cu) openAuthGate('claim', 'app'); else openAuthGate('signup', 'landing'); };
     return;
   }
 
@@ -5794,6 +5912,14 @@ async function openUpgrade() {
   const myRank = cancelledNow ? 0 : (PRICING_TIER_RANK[currentTier] ?? 0);
   if (PRICING_TIER_RANK.starter > myRank) renderPaypalButton('paypal-btn-starter', cfg.paypalPlans.starter);
   if (PRICING_TIER_RANK.pro > myRank) renderPaypalButton('paypal-btn-pro', cfg.paypalPlans.pro);
+  if (currentTier !== 'free' && myRank < PRICING_TIER_RANK.pro) {
+    const old = PRICING_CARDS.find(c => c.key === currentTier).label;
+    msgEl.style.color = 'var(--text)';
+    msgEl.append(msgEl.style.display === 'block' ? ' ' : '', cancelledNow
+      ? `A plan you choose here starts and is charged today. The days left on your ${old} plan are not added to it.`
+      : `Pro starts and is charged today, with a full month of searches. Your ${old} plan stops, and its unused days are not added.`);
+    msgEl.style.display = 'block';
+  }
 }
 
 function renderPaypalButton(containerId, planId) {
@@ -5823,7 +5949,7 @@ function renderPaypalButton(containerId, planId) {
         await checkAuth(); // refresh the sidebar tier label + state.currentUser.tier
         setTimeout(closeUpgrade, 1500);
       } catch (e) {
-        msgEl.textContent = 'Network error confirming the subscription.';
+        msgEl.textContent = 'PayPal has your order, but our server did not answer. Your plan switches on by itself in a few minutes. Reload this page to check.';
       }
     },
     onError: (err) => {
@@ -5943,6 +6069,7 @@ async function init() {
 
   updateBadge();
   if (state.currentPage === 'all-leads') renderLeadsTable();
+  resumeRunning();
 }
 
 (async () => {
@@ -5961,6 +6088,9 @@ async function init() {
   // site) — pushHistoryScreen() only fires on later, real in-app transitions.
   history.replaceState({ screen: user ? 'app' : 'landing' }, '', location.pathname + location.search);
   if (user) init();
+  // Signed up from the price list: open it again so the plan can be chosen.
+  let after = null; try { after = sessionStorage.getItem('lh_after'); sessionStorage.removeItem('lh_after'); } catch (_) {}
+  if (user && !user.isGuest && after === 'plans') openUpgrade();
 })();
 </script>
 </body>

@@ -5,4 +5,6 @@ dockerfilePath = "Dockerfile"
 healthcheckPath = "/api/health"
 healthcheckTimeout = 60
 restartPolicyType = "on_failure"
-restartPolicyMaxRetries = 3
+restartPolicyMaxRetries = 10
+# Time for the old version to hand interrupted searches back before it is ended.
+drainingSeconds = 10

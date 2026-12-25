@@ -9,6 +9,7 @@ The old Railway project is gone, so everything below is a clean setup. About
 
 ## 2. Add a Volume (do this before real users sign up)
 Service → **Volumes → New Volume → mount path `/data`**. Without it, every redeploy wipes all users, subscriptions and leads.
+Then open the service's **Backups** tab and switch on the **Daily** schedule. That is the copy to go back to if something ever goes wrong.
 
 ## 3. Public domain
 Service → **Settings → Networking → Generate Domain**. Copy the URL (e.g. `https://xxx.up.railway.app`).
@@ -25,7 +26,8 @@ Required:
 Strongly recommended:
 | Name | Value |
 |---|---|
-| `GMAIL_APP_PASSWORD` | Gmail app password (myaccount.google.com/apppasswords) — enables password-reset, contact and reply emails |
+| `BREVO_API_KEY` | free key from brevo.com (300 emails a day) — enables password-reset, contact and reply emails. In Brevo: verify the sender address (the same one as `MAIL_FROM_ADDRESS`), then Security → Authorized IPs → API keys → **Deactivate blocking**, because Railway's address changes |
+| `GMAIL_APP_PASSWORD` | the other way to send mail. Only works on Railway's Pro plan: the cheaper plans block Gmail's ports |
 | `SERPER_API_KEY` (+ `_2`, `_3`) | lead discovery quality |
 | `DEEPSEEK_API_KEY` or `OPENAI_API_KEY` | AI deep research |
 | `GOOGLE_PLACES_API_KEY` | best phone/website accuracy |
@@ -48,4 +50,5 @@ Owner → **Generate Product + Plans + Webhook** (needs `APP_BASE_URL` set). Cop
 
 ## 8. Before you launch
 - Read `/terms`, `/privacy`, `/refunds` on your live site; have a lawyer skim them.
-- Owner → **Download backup** now and then (and before any migration).
+- Railway's daily backups on (step 2), and Owner → **Download backup** now and then (and before any migration).
+- Owner page: every row of the *Setup checklist* should be green, including email and space for data.

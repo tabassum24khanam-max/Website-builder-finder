@@ -9,10 +9,11 @@ function baseHost() {
   return process.env.PAYPAL_MODE === 'live' ? 'api-m.paypal.com' : 'api-m.sandbox.paypal.com';
 }
 
+// body: an object is sent as JSON, a string as a form, a Buffer as JSON exactly as it is.
 function request(method, path, { body, basicAuth, token } = {}) {
   return new Promise((resolve, reject) => {
     const isForm = typeof body === 'string';
-    const data = body ? (isForm ? body : JSON.stringify(body)) : null;
+    const data = body ? (isForm || Buffer.isBuffer(body) ? body : JSON.stringify(body)) : null;
     const headers = { 'Content-Type': isForm ? 'application/x-www-form-urlencoded' : 'application/json' };
     if (token) headers.Authorization = `Bearer ${token}`;
     if (basicAuth) headers.Authorization = 'Basic ' + Buffer.from(basicAuth).toString('base64');
@@ -77,23 +78,29 @@ async function getPlan(planId) {
   return api('GET', `/v1/billing/plans/${encodeURIComponent(planId)}`);
 }
 
-// Completed payments for a subscription (newest first). start_time/end_time are
-// required by PayPal; each transaction's `id` is the capture id that the
-// refund endpoint takes.
+// Payments that went through for a subscription, newest first, including ones
+// already given back (status REFUNDED / PARTIALLY_REFUNDED). start_time and
+// end_time are required by PayPal; `id` is what the refund endpoint takes.
 async function listTransactions(subscriptionId, sinceDays = 400) {
   const end = new Date();
   const start = new Date(end.getTime() - sinceDays * 24 * 3600 * 1000);
   const r = await api('GET', `/v1/billing/subscriptions/${encodeURIComponent(subscriptionId)}/transactions?start_time=${encodeURIComponent(start.toISOString())}&end_time=${encodeURIComponent(end.toISOString())}`);
   return (r.transactions || [])
-    .filter(t => t.status === 'COMPLETED')
+    .filter(t => ['COMPLETED', 'REFUNDED', 'PARTIALLY_REFUNDED'].includes(t.status))
     .sort((a, b) => new Date(b.time) - new Date(a.time));
 }
 
-// Full refund of one captured payment (no amount = refund everything left).
+// Full refund of one payment (no amount = refund everything left). Subscription
+// payments can be listed under the older "sale" ids, which the captures
+// address does not know, so a 404 there is tried once more as a sale.
 async function refundCapture(captureId, note) {
-  return api('POST', `/v2/payments/captures/${encodeURIComponent(captureId)}/refund`, {
-    note_to_payer: (note || 'Refund per our refund policy').slice(0, 255),
-  });
+  const text = (note || 'Refund per our refund policy').slice(0, 255);
+  try {
+    return await api('POST', `/v2/payments/captures/${encodeURIComponent(captureId)}/refund`, { note_to_payer: text });
+  } catch (e) {
+    if (e.status !== 404) throw e;
+    return api('POST', `/v1/payments/sale/${encodeURIComponent(captureId)}/refund`, { description: text.slice(0, 127) });
+  }
 }
 
 // A sale (one subscription payment). Refund events carry only the sale id, so
@@ -108,20 +115,21 @@ async function getWebhook(webhookId) {
 
 // ── Webhook signature verification ───────────────────────────────────────────
 // Delegated to PayPal's own verify endpoint rather than reimplementing their
-// signature crypto locally — simpler and avoids byte-exact re-serialization
-// bugs. `webhookEvent` is the already-JSON-parsed request body.
-async function verifyWebhookSignature(headers, webhookEvent) {
+// signature crypto locally. The signature covers the exact bytes PayPal sent,
+// so `rawEvent` is the untouched request body and goes back byte for byte.
+async function verifyWebhookSignature(headers, rawEvent) {
   const webhookId = process.env.PAYPAL_WEBHOOK_ID;
   if (!webhookId) throw new Error('PAYPAL_WEBHOOK_ID not set');
-  const r = await api('POST', '/v1/notifications/verify-webhook-signature', {
+  const rest = JSON.stringify({
     auth_algo: headers['paypal-auth-algo'],
     cert_url: headers['paypal-cert-url'],
     transmission_id: headers['paypal-transmission-id'],
     transmission_sig: headers['paypal-transmission-sig'],
     transmission_time: headers['paypal-transmission-time'],
     webhook_id: webhookId,
-    webhook_event: webhookEvent,
   });
+  const body = Buffer.concat([Buffer.from(rest.slice(0, -1) + ',"webhook_event":'), rawEvent, Buffer.from('}')]);
+  const r = await api('POST', '/v1/notifications/verify-webhook-signature', body);
   return r.verification_status === 'SUCCESS';
 }
 
@@ -140,7 +148,7 @@ async function createProductAndPlans() {
     const plan = await api('POST', '/v1/billing/plans', {
       product_id: product.id,
       name: `LeadHunter ${tier.label}`,
-      description: `${tier.monthlySearches} searches/month${tier.aiMode ? ' + AI deep search' : ''}`,
+      description: `${tier.monthlySearches} searches/month${tier.aiSearchesPerMonth ? `, ${tier.aiSearchesPerMonth} with AI deep research` : ''}`,
       billing_cycles: [{
         frequency: { interval_unit: 'MONTH', interval_count: 1 },
         tenure_type: 'REGULAR',
@@ -156,20 +164,21 @@ async function createProductAndPlans() {
 }
 
 // Registers a webhook subscription pointed at our /api/billing/webhook route,
-// scoped to just the events routes/billing.js actually handles.
+// scoped to just the events routes/billing.js actually handles. PayPal refuses
+// a second webhook for the same address, so an existing one is used again.
+const WEBHOOK_EVENTS = [
+  'BILLING.SUBSCRIPTION.ACTIVATED', 'BILLING.SUBSCRIPTION.CANCELLED', 'BILLING.SUBSCRIPTION.EXPIRED', 'BILLING.SUBSCRIPTION.SUSPENDED',
+  'PAYMENT.SALE.COMPLETED', 'PAYMENT.SALE.REFUNDED', 'PAYMENT.SALE.REVERSED',
+];
 async function createWebhook(url) {
-  return api('POST', '/v1/notifications/webhooks', {
-    url,
-    event_types: [
-      { name: 'BILLING.SUBSCRIPTION.ACTIVATED' },
-      { name: 'BILLING.SUBSCRIPTION.CANCELLED' },
-      { name: 'BILLING.SUBSCRIPTION.EXPIRED' },
-      { name: 'BILLING.SUBSCRIPTION.SUSPENDED' },
-      { name: 'PAYMENT.SALE.COMPLETED' },
-      { name: 'PAYMENT.SALE.REFUNDED' },
-      { name: 'PAYMENT.SALE.REVERSED' },
-    ],
-  });
+  const event_types = WEBHOOK_EVENTS.map(name => ({ name }));
+  const found = ((await api('GET', '/v1/notifications/webhooks')).webhooks || []).find(w => w.url === url);
+  if (!found) return api('POST', '/v1/notifications/webhooks', { url, event_types });
+  const has = (found.event_types || []).map(t => t.name);
+  if (!has.includes('*') && !WEBHOOK_EVENTS.every(n => has.includes(n))) {
+    await api('PATCH', `/v1/notifications/webhooks/${encodeURIComponent(found.id)}`, [{ op: 'replace', path: '/event_types', value: event_types }]);
+  }
+  return found;
 }
 
 module.exports = { getAccessToken, api, getSubscription, cancelSubscription, getPlan, getSale, listTransactions, refundCapture, getWebhook, verifyWebhookSignature, createProductAndPlans, createWebhook };
