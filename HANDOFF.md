@@ -379,7 +379,8 @@ Roughly in priority order:
 
 1. **Verify the Railway Volume is mounted at `/data`.** This is the most
    important one — see section 3. If you already did this, just double-check
-   it in Railway's Volumes tab; don't take it on faith.
+   it in Railway's Volumes tab; don't take it on faith. (25 December 2026: a
+   visitor's searches and leads on the live site survived an update.)
 2. **Set `OWNER_PASSWORD`** (and `OWNER_EMAIL`) in Railway Variables — that is how you get into the owner account. See DEPLOY.md.
 3. **Set up more Serper accounts** if you rely on Serper for discovery —
    `SERPER_API_KEY_2`, `_3`, etc. Check which one is currently active anytime
@@ -480,6 +481,9 @@ The app is now mainly the owner's own tool, run by Claude through a custom conne
 - New visitors start on the Efficient search style; Thorough is still there.
 
 ### Made ready for many customers (25 December 2026)
+
+- **Seen working on the live site:** a visitor's real search (three businesses in five seconds), Excel and PDF, the data after an update, limits per visitor, and PayPal's test checkout for both plans up to its login page.
+- **Not tried yet:** paying and refunding with a sandbox buyer, emails (no `BREVO_API_KEY` yet), a real WhatsApp message to a business.
 
 - **Who is who on the internet:** `clientIp()` in `lib/rate-limit.js` trusts `X-Real-IP` only on Railway, where the edge sets it. Never read `X-Forwarded-For` for a limit: a visitor can write anything in it.
 - **Searches:** free accounts run 1 at a time, paid 2, everyone together `MAX_RUNNING_SEARCHES`. A search that finds nothing, or fails because a source is down, is not counted. A search still running when the app restarts is given back.
