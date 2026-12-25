@@ -10,6 +10,7 @@ const { appBaseUrl } = require('../lib/app-url');
 const { rawSub, alreadyStopped, cancelAtPeriodEnd, endNow } = require('../lib/subscription-state');
 const { TIERS } = require('../db/tiers');
 const serperPool = require('../agent/serper-pool');
+const { serperCredits, aiKey } = require('../lib/key-check');
 const paypal = require('../agent/paypal-client');
 
 const router = express.Router();
@@ -51,7 +52,7 @@ router.get('/messages', requireOwner, (req, res) => {
 // API call against the currently-configured credentials, not just "is the
 // env var set" — a Plan ID from the wrong sandbox/live app IS set, but wrong.
 router.get('/billing-health', requireOwner, async (req, res) => {
-  const serper = serperPool.poolStatus();
+  const others = Promise.all([serperCredits(), aiKey(), checkMail()]); // asked while PayPal answers
 
   const paypalConfigured = !!(process.env.PAYPAL_CLIENT_ID && process.env.PAYPAL_CLIENT_SECRET);
   const paypalMode = process.env.PAYPAL_MODE === 'live' ? 'live' : 'sandbox';
@@ -83,9 +84,11 @@ router.get('/billing-health', requireOwner, async (req, res) => {
     }
   }
 
-  const mail = await checkMail();
+  const [credits, ai, mail] = await others;
+  const serper = serperPool.poolStatus();
+  serper.accounts = serper.accounts.map(a => ({ ...a, ...credits[a.name] }));
   res.json({
-    serper,
+    serper, ai,
     paypal: { configured: paypalConfigured, mode: paypalMode, ...checks },
     mail: { configured: mailConfigured(), working: mail.ok, error: mail.error, from: MAIL_USER },
     storage: require('../db').storage(),
@@ -162,11 +165,12 @@ router.post('/paypal-setup', requireOwner, async (req, res) => {
 // Everything below is owner-only and writes a row to admin_actions, so there is
 // always a record of who/what/when for anything that touches a customer.
 
-// Loads :id and refuses to touch the owner account itself.
-function target(req, res) {
+// Loads :id and refuses to touch the owner account itself. Only what the owner
+// bought for a test may be stopped or refunded (own = true).
+function target(req, res, own = false) {
   const user = q.getUserById.get(req.params.id);
   if (!user) { res.status(404).json({ error: 'User not found.' }); return null; }
-  if (isOwnerEmail(user.email)) { res.status(400).json({ error: "This is the owner account — it can't be changed from here." }); return null; }
+  if (!own && isOwnerEmail(user.email)) { res.status(400).json({ error: "This is the owner account — it can't be changed from here." }); return null; }
   return user;
 }
 
@@ -202,7 +206,7 @@ router.post('/users/:id/grant', requireOwner, (req, res) => {
 // Takes a paid plan away right now (cancelling the PayPal subscription first
 // if there is one, so they are not billed for a plan they no longer get).
 router.post('/users/:id/revoke', requireOwner, async (req, res) => {
-  const user = target(req, res); if (!user) return;
+  const user = target(req, res, true); if (!user) return;
   const sub = rawSub(user.id);
   if (!sub || (sub.tier === 'free' && !hasLivePaypal(sub))) return res.status(400).json({ error: 'This account is already on Free.' });
   if (hasLivePaypal(sub)) {
@@ -216,7 +220,7 @@ router.post('/users/:id/revoke', requireOwner, async (req, res) => {
 
 // Same as the customer pressing Cancel: no more charges, access until period end.
 router.post('/users/:id/cancel-subscription', requireOwner, async (req, res) => {
-  const user = target(req, res); if (!user) return;
+  const user = target(req, res, true); if (!user) return;
   const sub = rawSub(user.id);
   if (!hasLivePaypal(sub)) return res.status(400).json({ error: 'No active PayPal subscription to cancel.' });
   try { await stopBilling(sub, 'Cancelled by support'); }
@@ -230,7 +234,7 @@ router.post('/users/:id/cancel-subscription', requireOwner, async (req, res) => 
 // ends their paid access. Money moves in PayPal — only do this per the refund policy.
 const refundsInFlight = new Set();
 router.post('/users/:id/refund', requireOwner, async (req, res) => {
-  const user = target(req, res); if (!user) return;
+  const user = target(req, res, true); if (!user) return;
   const sub = rawSub(user.id);
   if (!sub || !sub.paypal_subscription_id) {
     return res.status(400).json({ error: 'No PayPal payment on this account (free or comped plans have nothing to refund).' });

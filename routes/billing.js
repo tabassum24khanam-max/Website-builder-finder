@@ -130,6 +130,23 @@ async function eventSubscriptionId(type, resource) {
   return null;
 }
 
+// What PayPal told us, in the owner's list of actions. It is also the proof that
+// PayPal's messages arrive at all.
+const HEARD = {
+  'BILLING.SUBSCRIPTION.ACTIVATED': 'plan started',
+  'BILLING.SUBSCRIPTION.CANCELLED': 'renewals stopped',
+  'BILLING.SUBSCRIPTION.SUSPENDED': 'payment failed, plan stopped',
+  'BILLING.SUBSCRIPTION.EXPIRED': 'plan ended',
+  'PAYMENT.SALE.COMPLETED': 'payment received',
+  'PAYMENT.SALE.REFUNDED': 'payment refunded',
+  'PAYMENT.SALE.REVERSED': 'payment taken back by the bank or PayPal',
+};
+function noteFromPaypal(userId, type, { amount } = {}) {
+  if (!HEARD[type]) return;
+  const sum = amount && amount.total ? `: ${String(amount.total).replace('-', '')} ${amount.currency || ''}` : ''; // a refund comes as -9.00
+  try { logAdminAction('paypal', q.getUserById.get(userId), HEARD[type] + sum); } catch (_) {}
+}
+
 // PayPal calls this directly (no session/cookie) — the real source of truth
 // for renewals, cancellations, refunds and payment failures.
 router.post('/webhook', async (req, res) => {
@@ -163,6 +180,7 @@ router.post('/webhook', async (req, res) => {
       const tier = planTierById()[ppSub.plan_id];
       if (user && mayBuy(user) && tier && !ppSub.plan_overridden && ppSub.status === 'ACTIVE') {
         await activateSubscription(user, subscriptionId, ppSub, tier);
+        noteFromPaypal(user.id, type, resource);
       }
       return res.json({ received: true });
     }
@@ -197,6 +215,7 @@ router.post('/webhook', async (req, res) => {
         endNow(row.user_id, current, 'refunded');
         break;
     }
+    noteFromPaypal(row.user_id, type, resource);
   } catch (e) {
     // Non-2xx makes PayPal retry the delivery later instead of losing it.
     console.error('Webhook processing failed:', type, e.message);

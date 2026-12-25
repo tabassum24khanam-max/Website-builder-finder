@@ -40,7 +40,7 @@ Open the site → **Log in** → your `OWNER_EMAIL` + `OWNER_PASSWORD` → **Own
 Lost access? Change `OWNER_PASSWORD` in Railway, let it redeploy, log in with the new one.
 
 ## 6. Set up PayPal (sandbox first)
-Owner → **Generate Product + Plans + Webhook** (needs `APP_BASE_URL` set). Copy the three IDs it prints into Railway as `PAYPAL_PLAN_ID_STARTER`, `PAYPAL_PLAN_ID_PRO`, `PAYPAL_WEBHOOK_ID`. Run it **once** per environment. Test a subscription with a PayPal sandbox buyer account, then cancel and refund it from Owner → Manage.
+Owner → **Generate Product + Plans + Webhook** (needs `APP_BASE_URL` set). Copy the three IDs it prints into Railway as `PAYPAL_PLAN_ID_STARTER`, `PAYPAL_PLAN_ID_PRO`, `PAYPAL_WEBHOOK_ID`. Run it **once** per environment. Test it from the owner account (menu → **Upgrade**) and pay with a PayPal sandbox buyer account. Then open Owner → Users → **Manage** on your own row and press **Refund last payment**. The *Admin activity log* should list `paypal` lines (payment received, payment refunded): that proves PayPal's messages arrive.
 
 ## 7. Going live with real money
 1. developer.paypal.com → switch to **Live** → create/copy live Client ID + Secret.

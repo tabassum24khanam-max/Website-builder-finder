@@ -4178,8 +4178,25 @@ function downloadOwnerBackup() {
 // leave stats/users/messages stuck on "Loading…" for data that was ready
 // instantly from the local DB.
 async function loadOwnerData() {
-  const statsEl = document.getElementById('owner-stats');
+  loadOwnerStats();
 
+  apiFetch('/api/owner/users').then(r => r.json()).then(users => {
+    ownerUsers = users.filter(u => !u.isGuest);
+    renderOwnerUsers();
+  }).catch(() => {});
+
+  loadOwnerMessages();
+  loadOwnerAudit();
+  loadOwnerClaude();
+  loadOwnerAIUsage();
+
+  apiFetch('/api/owner/billing-health').then(r => r.json()).then(renderOwnerHealth).catch(e => {
+    document.getElementById('owner-serper-accounts').innerHTML = `<div class="text-dim" style="font-size:13px;">Could not load health data: ${escHtml(e.message)}</div>`;
+  });
+}
+
+function loadOwnerStats() {
+  const statsEl = document.getElementById('owner-stats');
   apiFetch('/api/owner/stats').then(r => r.json()).then(stats => {
     const cards = [
       { label: 'Real users', value: stats.totalUsers },
@@ -4198,20 +4215,6 @@ async function loadOwnerData() {
       </div>
     `).join('');
   }).catch(e => { statsEl.innerHTML = `<div class="text-dim" style="font-size:13px;">Could not load stats: ${escHtml(e.message)}</div>`; });
-
-  apiFetch('/api/owner/users').then(r => r.json()).then(users => {
-    ownerUsers = users.filter(u => !u.isGuest);
-    renderOwnerUsers();
-  }).catch(() => {});
-
-  loadOwnerMessages();
-  loadOwnerAudit();
-  loadOwnerClaude();
-  loadOwnerAIUsage();
-
-  apiFetch('/api/owner/billing-health').then(r => r.json()).then(renderOwnerHealth).catch(e => {
-    document.getElementById('owner-serper-accounts').innerHTML = `<div class="text-dim" style="font-size:13px;">Could not load health data: ${escHtml(e.message)}</div>`;
-  });
 }
 
 let ownerUsers = [];
@@ -4234,7 +4237,7 @@ function renderOwnerUsers() {
       <td>${u.searches_used_lifetime ?? 0}</td>
       <td>${u.ai_searches_used ?? 0}</td>
       <td>${fmtDate(u.created_at)}</td>
-      <td>${u.isOwner ? '' : `<button class="btn btn-ghost btn-sm" onclick="openOwnerUser('${escHtml(u.id)}')">Manage</button>`}</td>
+      <td>${u.isOwner && !hasPaidPlan(u) ? '' : `<button class="btn btn-ghost btn-sm" onclick="openOwnerUser('${escHtml(u.id)}')">Manage</button>`}</td>
     </tr>
   `).join('');
 }
@@ -4246,24 +4249,27 @@ async function ownerCall(method, path, body) {
   return data;
 }
 
+const hasPaidPlan = u => (u.tier && u.tier !== 'free') || u.status === 'lapsed'; // lapsed: PayPal may still be charging them
+
 function closeOwnerUser() { document.getElementById('owner-user-modal').classList.remove('open'); }
 
 function openOwnerUser(id) {
   const u = ownerUsers.find(x => x.id === id);
   if (!u) return;
-  const paid = (u.tier && u.tier !== 'free') || u.status === 'lapsed'; // lapsed: PayPal may still be charging them
+  const paid = hasPaidPlan(u);
   document.getElementById('owner-user-title').textContent = u.email;
   document.getElementById('owner-user-sub').textContent = `${u.tier || 'free'} · ${u.status || '—'}${paid && u.period_end ? ' · until ' + fmtDate(u.period_end) : ''}${u.paypal_subscription_id ? ' · PayPal sub' : ''}`;
-  const btn = (label, fn, danger) => `<button class="btn ${danger ? 'btn-ghost' : 'btn-ghost'}" style="justify-content:flex-start;${danger ? 'color:var(--red);' : ''}" onclick="${fn}">${label}</button>`;
+  const btn = (label, fn, danger) => `<button class="btn ${danger ? 'btn-ghost' : 'btn-ghost'}" style="justify-content:flex-start;text-align:left;${danger ? 'color:var(--red);' : ''}" onclick="${fn}">${label}</button>`;
   const hint = (t) => `<div style="font-size:11.5px;color:var(--text-muted);margin:-4px 0 4px 2px;">${t}</div>`;
   document.getElementById('owner-user-body').innerHTML = `
     <div id="owner-user-msg" style="display:none;font-size:13px;padding:10px 12px;border-radius:6px;background:var(--surface2);"></div>
+    ${u.isOwner ? hint('Your own account: here you can only undo a plan you bought to test the payments.') : `
     ${btn('🎁 Give free plan…', `ownerGrant('${id}')`)}${hint('Starter or Pro for N months, no payment (testing, partners, goodwill).')}
-    ${btn('🔑 Make password-reset link', `ownerResetLink('${id}')`)}${hint('For "I can\'t log in". Link is shown here and emailed if email is set up.')}
+    ${btn('🔑 Make password-reset link', `ownerResetLink('${id}')`)}${hint('For "I can\'t log in". Link is shown here and emailed if email is set up.')}`}
     ${paid && u.paypal_subscription_id ? btn('⏹ Stop renewals (keep access to period end)', `ownerAct('${id}','cancel-subscription','Stop this customer\'s renewals? They keep access until the period ends.')`) : ''}
-    ${paid && u.paypal_subscription_id ? btn('💸 Refund last payment + end plan', `ownerAct('${id}','refund','Refund their most recent PayPal payment IN FULL, cancel the subscription and end their paid access now? This moves real money.')`, true) : ''}
+    ${paid && u.paypal_subscription_id ? btn('💸 Refund last payment + end plan', `ownerAct('${id}','refund','Refund their most recent PayPal payment IN FULL, cancel the subscription and end their paid access now? ${lastOwnerHealth && lastOwnerHealth.paypal.mode !== 'live' ? 'Test mode: no real money moves.' : 'This moves real money.'}')`, true) : ''}
     ${paid ? btn('⛔ Remove paid plan now', `ownerAct('${id}','revoke','Remove their paid plan immediately (no refund)? Any PayPal subscription is cancelled first.')`, true) : ''}
-    ${btn('🗑 Delete account…', `ownerDelete('${id}')`, true)}`;
+    ${u.isOwner ? '' : btn('🗑 Delete account…', `ownerDelete('${id}')`, true)}`;
   document.getElementById('owner-user-modal').classList.add('open');
 }
 
@@ -4272,7 +4278,7 @@ function ownerMsg(text, ok) {
   el.style.display = 'block';
   el.style.color = ok === false ? 'var(--red)' : 'var(--text)';
   el.style.whiteSpace = 'pre-wrap';
-  el.style.wordBreak = 'break-all';
+  el.style.overflowWrap = 'anywhere'; // long reset links
   el.textContent = text;
 }
 
@@ -4280,16 +4286,27 @@ async function ownerRefreshUsers() {
   const users = await apiFetch('/api/owner/users').then(r => r.json());
   ownerUsers = users.filter(u => !u.isGuest);
   renderOwnerUsers();
+  loadOwnerStats();
   loadOwnerAudit();
 }
 
-async function ownerAct(id, action, confirmText) {
-  if (!confirm(confirmText)) return;
+// Asks inside the window: a browser pop-up box would freeze the Claude extension.
+function ownerAct(id, action, question) {
+  ownerMsg(question);
+  const yes = Object.assign(document.createElement('button'), { className: 'btn btn-amber btn-sm', textContent: 'Yes, do it', onclick: () => ownerDo(id, action) });
+  yes.style.cssText = 'display:block;margin-top:10px;';
+  const box = document.getElementById('owner-user-msg');
+  box.append(yes);
+  box.scrollIntoView({ block: 'nearest' });
+}
+
+async function ownerDo(id, action) {
   ownerMsg('Working…');
   try {
     const r = await ownerCall('POST', `/users/${id}/${action}`, {});
     ownerMsg('Done.' + (r.refunded ? ' Refunded ' + r.refunded + '.' : '') + (r.warning ? '\n⚠️ ' + r.warning : ''), !r.warning);
     await ownerRefreshUsers();
+    if (id === state.currentUser.id) refreshAccount();
   } catch (e) { ownerMsg('❌ ' + e.message, false); }
 }
 
@@ -4463,11 +4480,10 @@ function renderOwnerHealth(health) {
   if (!s.total) {
     serperEl.innerHTML = healthRow(false, 'No Serper keys configured', 'Falling back to OpenStreetMap');
   } else {
-    serperEl.innerHTML = s.accounts.map(a => healthRow(
-      a.status === 'healthy',
-      a.name + (a.name === s.active ? ' (active now)' : ''),
-      a.status === 'healthy' ? a.masked : `dead — ${a.reason || 'unknown reason'}`
-    )).join('');
+    serperEl.innerHTML = s.accounts.map(a => {
+      const bad = a.refused ? 'NOT accepted by Serper. Check this key in Railway.' : a.credits === 0 ? 'no credits left' : a.status === 'healthy' ? '' : `dead — ${a.reason || 'unknown reason'}`;
+      return healthRow(!bad, a.name + (a.name === s.active ? ' (active now)' : ''), bad || a.masked + (a.credits == null ? '' : `, ${a.credits.toLocaleString()} credits left`));
+    }).join('');
   }
 
   const paypalEl = document.getElementById('owner-paypal-status');
@@ -4486,6 +4502,7 @@ function renderOwnerHealth(health) {
   const m = health.mail || {}, c = health.config || {};
   const setupEl = document.getElementById('owner-setup-status');
   if (setupEl) setupEl.innerHTML = [
+    ...(health.ai ? [healthRow(health.ai.ok, 'AI key', health.ai.note)] : []),
     healthRow(!!m.configured && m.working !== false, 'Email sending', !m.configured ? 'OFF. Add BREVO_API_KEY in Railway. Until then nobody can reset a password by email.' : m.working === false ? 'NOT working: ' + m.error : (m.working ? 'on, from ' : 'set, not checked yet, from ') + m.from),
     ...(health.storage ? [healthRow(health.storage.freeMb == null || health.storage.freeMb > 200, 'Space for data', `database ${health.storage.usedMb} MB${health.storage.freeMb == null ? '' : `, ${health.storage.freeMb.toLocaleString()} MB free`}`)] : []),
     healthRow(!!c.appUrlSet, 'Public app URL', c.appUrlSet ? 'set' : 'not set — set APP_URL so reset links point at your site'),
