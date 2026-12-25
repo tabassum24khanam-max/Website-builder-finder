@@ -215,8 +215,6 @@ app.get('/api/config', (req, res) => {
   });
 });
 
-// Temporary, for one check: tells a caller their own address as the limits see it.
-app.get('/api/who', (req, res) => res.json({ ip: clientIp(req), real: req.headers['x-real-ip'] || null, via: String(req.headers['x-forwarded-for'] || '').split(',').length, first: String(req.headers['x-forwarded-for'] || '').split(',')[0].trim(), express: req.ip }));
 // Deploy healthcheck (railway.toml). Must stay PUBLIC — it used to point at
 // /api/stats, which broke the deploy the moment that route required a login.
 app.get('/api/health', (req, res) => {
