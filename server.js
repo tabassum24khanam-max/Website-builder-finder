@@ -569,6 +569,15 @@ app.get('/api/stats', requireAuth, (req, res) => {
 
 // ─── Exports ─────────────────────────────────────────────────────────────────
 
+// "25 Dec 2026, 22:19" by the customer's own clock (the page sends its time zone),
+// or in UTC and labelled so. The database keeps UTC.
+function localTime(t, tz) {
+  const d = t instanceof Date ? t : new Date(String(t).replace(' ', 'T') + 'Z');
+  if (isNaN(d)) return '';
+  const show = timeZone => d.toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone });
+  try { return show(String(tz)); } catch (_) { return show('UTC') + ' UTC'; }
+}
+
 app.get('/api/export/:searchId/excel', requireAuth, async (req, res) => {
   let leads;
   if (req.params.searchId === 'all') {
@@ -608,7 +617,7 @@ app.get('/api/export/:searchId/excel', requireAuth, async (req, res) => {
     { header: 'Outreach Message', key: 'outreach_message', width: 50 },
     { header: 'Status', key: 'status', width: 14 },
     { header: 'Notes', key: 'notes', width: 30 },
-    { header: 'Scraped At', key: 'scraped_at', width: 20 },
+    { header: 'Found On', key: 'scraped_at', width: 20 },
   ];
 
   // Header style
@@ -617,7 +626,7 @@ app.get('/api/export/:searchId/excel', requireAuth, async (req, res) => {
   ws.getRow(1).height = 20;
 
   for (const lead of leads) {
-    const row = ws.addRow(lead);
+    const row = ws.addRow({ ...lead, scraped_at: localTime(lead.scraped_at, req.query.tz) });
     // Color code by score
     const score = lead.ai_score || 0;
     const fill = score >= 8 ? '22c55e' : score >= 6 ? 'f0a500' : 'ef4444';
@@ -649,11 +658,11 @@ app.get('/api/export/:searchId/pdf', requireAuth, async (req, res) => {
   doc.pipe(res);
 
   doc.fontSize(18).fillColor('#f0a500').text('LeadHunter AI — Lead Report', { align: 'center' });
-  doc.fontSize(10).fillColor('#888').text(`Generated: ${new Date().toLocaleString()} | Total leads: ${leads.length}`, { align: 'center' });
+  doc.fontSize(10).fillColor('#888').text(`Generated: ${localTime(new Date(), req.query.tz)} | Total leads: ${leads.length}`, { align: 'center' });
   doc.moveDown();
 
-  const cols = ['Name', 'Phone', 'Score', 'Website', 'Email', 'Instagram', 'Status'];
-  const widths = [160, 100, 45, 120, 140, 110, 70];
+  const cols = ['Name', 'Phone', 'Score', 'Website', 'Email', 'Instagram / TikTok', 'Status'];
+  const widths = [160, 100, 45, 70, 140, 175, 70];
   let x = 40;
   let y = doc.y;
 
@@ -678,7 +687,7 @@ app.get('/api/export/:searchId/pdf', requireAuth, async (req, res) => {
     const vals = [
       lead.name, lead.phone || '—', `${lead.ai_score || 0}/10`,
       lead.website_status || 'none', lead.email || '—',
-      lead.instagram_handle ? `@${lead.instagram_handle}` : '—', lead.status || 'new',
+      [lead.instagram_handle && `@${lead.instagram_handle}`, lead.tiktok_handle && `TikTok @${lead.tiktok_handle}`].filter(Boolean).join(' / ') || '—', lead.status || 'new',
     ];
     vals.forEach((val, i) => {
       drawCell(doc, val, x + 2, y + 3, widths[i] - 6);

@@ -323,6 +323,19 @@ function labelCategory(label) {
   return best;
 }
 
+// Google mixes barbers and beauty salons, but they are different customers (in the
+// Gulf: men only and women only). `labels` is everything Google calls the place, so
+// one that is also listed as a barber stays, and so does one whose name says it.
+// Someone who typed "hair salon" may mean either, so nothing is dropped for them.
+const FOR_MEN = /barber|\bgents?\b|gentlem[ae]n|\bm[ae]n'?s?\b|حلاق|رجال/i;
+const FOR_WOMEN = /beaut|nail|\bspa\b|\blash|\bbrow|make-?up|\bwax|ladies|\bwom[ae]n|تجميل|نسائ|سيدات|أظافر|اظافر/i;
+function isOtherSalon(searchedCategory, labels, name) {
+  const key = resolveCategoryKey(searchedCategory);
+  if (key === 'Barbershops' && /barber/i.test(searchedCategory)) return FOR_WOMEN.test(labels) && !FOR_MEN.test(`${labels} ${name}`);
+  if (key === 'Salons') return /barber/i.test(labels) && !FOR_WOMEN.test(`${labels} ${name}`);
+  return false;
+}
+
 function isOffCategory(searchedCategory, googleLabel, name) {
   const key = resolveCategoryKey(searchedCategory);
   if (!key || !CATEGORIES[key].osmNameRegex) return false;
@@ -336,4 +349,4 @@ function isOffCategory(searchedCategory, googleLabel, name) {
   return true;
 }
 
-module.exports = { CATEGORIES, resolveCategoryKey, categoryInfo, searchPhrases, mapsTerm, isArabicMarket, isOffCategory, labelCategory };
+module.exports = { CATEGORIES, resolveCategoryKey, categoryInfo, searchPhrases, mapsTerm, isArabicMarket, isOffCategory, isOtherSalon, labelCategory };

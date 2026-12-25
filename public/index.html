@@ -33,7 +33,7 @@
     --gray: #6b7280;
     --text: #e2e8f0;
     --text-dim: #8b9bb4;
-    --text-muted: #4a5568;
+    --text-muted: #7486a0; /* still readable on every background here (4.5 to 1) */
     --sidebar-w: 240px;
     --radius: 8px;
     --radius-lg: 12px;
@@ -59,6 +59,7 @@
   body.screen-scroll { overflow: auto; }
 
   h1, h2, h3, .font-display { font-family: var(--font-display); letter-spacing: -0.02em; }
+  a { color: var(--amber); } /* the browser's own dark blue cannot be read on black */
 
   /* Respect user motion preferences */
   @media (prefers-reduced-motion: reduce) {
@@ -322,6 +323,7 @@
   .btn {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: 7px;
     padding: 10px 20px;
     border-radius: var(--radius);
@@ -408,7 +410,8 @@
 
   /* Agent Log */
   #agent-log-container { display: none; }
-  #agent-log-container.visible { display: flex; flex-direction: column; }
+  #agent-log-container.visible { display: flex; flex-direction: column; scroll-margin-top: 16px; }
+  .searching #start-btn { background: var(--amber-glow); color: var(--amber); box-shadow: inset 0 0 0 1px var(--amber); opacity: 1; }
 
   .log-console {
     background: #070809;
@@ -455,7 +458,8 @@
 
   /* Live leads panel */
   #live-leads-container { display: none; }
-  #live-leads-container.visible { display: flex; flex-direction: column; }
+  #live-leads-container.visible { display: flex; flex-direction: column; min-height: calc(100dvh - 190px); } /* room to bring the progress to the top of the screen */
+  .searching .live-leads-grid:empty::before { content: 'Businesses appear here as they are found.'; color: var(--text-dim); font-size: 13px; }
 
   .live-leads-grid {
     display: grid;
@@ -619,7 +623,7 @@
     vertical-align: middle;
   }
   .td-name { font-weight: 600; color: var(--text); max-width: 160px; }
-  .td-name small { display: block; font-size: 11px; color: var(--text-dim); font-weight: 400; }
+  .td-name small { display: block; font-size: 11px; color: var(--text-dim); font-weight: 400; overflow: hidden; text-overflow: ellipsis; }
   .td-dim { color: var(--text-dim); }
   .td-actions { display: flex; gap: 6px; align-items: center; }
 
@@ -680,7 +684,7 @@
   .run-badge {
     display: inline-flex; align-items: center; gap: 4px;
     padding: 3px 10px; border-radius: 20px;
-    font-size: 11px; font-weight: 600;
+    font-size: 11px; font-weight: 600; white-space: nowrap; flex-shrink: 0;
   }
   .run-done { background: rgba(34,197,94,0.1); color: var(--green); border: 1px solid rgba(34,197,94,0.2); }
   .run-running { background: var(--amber-glow); color: var(--amber); border: 1px solid rgba(240,165,0,0.2); }
@@ -722,7 +726,8 @@
   .bar-fill-purple { background: #a855f7; }
 
   /* Funnel */
-  .funnel { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+  .funnel { display: flex; flex-direction: column; gap: 6px; }
+  .funnel-track { flex: 1; min-width: 0; display: flex; justify-content: center; }
   .funnel-step {
     display: flex; align-items: center; justify-content: center;
     border-radius: 6px;
@@ -731,11 +736,6 @@
     color: #000;
     transition: width 0.6s ease;
     height: 36px;
-    position: relative;
-  }
-  .funnel-step-label {
-    position: absolute; right: -110px; font-size: 12px;
-    color: var(--text-dim); white-space: nowrap; font-weight: 400;
   }
 
   /* ==================== MODAL ==================== */
@@ -1293,6 +1293,8 @@
   #category-chips:not(.all) { display: flex; flex-wrap: wrap; gap: 8px; }
   #category-chips:not(.all) .chip-grid { display: contents; }
   #category-chips:not(.all) .chip-group-title, #category-chips:not(.all) .chip:not([data-common]):not(.selected) { display: none; }
+  .loading-data .empty-state > * { display: none; }
+  .loading-data .empty-state::after { content: 'Loading…'; }
   .link-btn { background: none; border: 0; padding: 8px 0; color: var(--amber); font: 600 13px inherit; font-family: inherit; cursor: pointer; text-align: left; }
   .step-q { font-size: 15px; font-weight: 600; color: var(--text); margin-bottom: 4px; display: block; }
   .chip:focus-visible, .chip-opt:focus-visible, .link-btn:focus-visible, .btn:focus-visible, .more-options-toggle:focus-visible, .faq-q:focus-visible { outline: 2px solid var(--amber); outline-offset: 2px; }
@@ -1301,19 +1303,23 @@
   .lead-actions > * { flex: 1; text-align: center; padding: 9px 8px; border-radius: 6px; font: 600 12.5px inherit; font-family: inherit; cursor: pointer; text-decoration: none; background: var(--surface); border: 1px solid var(--border); color: var(--text); }
   .lead-actions > .main { background: var(--amber); border-color: var(--amber); color: #000; }
 
-  /* Customers on a phone: each business is a card, not an 11-column table. */
-  @media (max-width: 700px) {
-    body:not(.is-owner) #leads-table thead { display: none; }
-    body:not(.is-owner) #leads-table, body:not(.is-owner) #leads-table tbody { display: block; }
-    body:not(.is-owner) #leads-table tr { display: grid; grid-template-columns: 1fr auto; gap: 8px 12px; padding: 14px; align-items: center; }
-    body:not(.is-owner) #leads-table td { padding: 0; }
-    body:not(.is-owner) #leads-table .td-name { max-width: none; white-space: normal; }
-    body:not(.is-owner) #leads-table td:nth-child(5), body:not(.is-owner) #leads-table td:nth-child(n+7):nth-child(-n+10) { display: none; }
-    body:not(.is-owner) #leads-table td:nth-child(12) { grid-column: 1 / -1; }
-    body:not(.is-owner) #leads-table td:nth-child(6), body:not(.is-owner) #leads-table td:nth-child(11) { justify-self: start; }
-    body:not(.is-owner) #leads-table td:nth-child(4), body:not(.is-owner) #leads-table td:nth-child(11) { grid-column: 1; }
-    body:not(.is-owner) #leads-table .btn-xs { padding: 9px 14px; }
-  }
+  /* A list of businesses is a table when the table fits. When it does not (phone, small
+     window), fitTable() adds .cards: every business is a card, as many side by side as fit. */
+  .leads th, .leads td { padding-left: 10px; padding-right: 10px; }
+  .leads .c-phone, .leads .btn { white-space: nowrap; }
+  .c-online > * { display: block; max-width: 150px; }
+  .cards { display: block; }
+  .cards thead, .cards .c-mkt, .cards .c-none { display: none; }
+  .cards tbody { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); gap: 10px; padding: 10px; }
+  .cards tr, .cards tr:last-child { display: grid; grid-template: 'name score' auto 'phone status' auto 'site site' auto 'online online' 1fr 'act act' auto / minmax(0, 1fr) auto; column-gap: 12px; align-items: center; padding: 14px; background: var(--surface2); border: 1px solid var(--border); border-radius: var(--radius); }
+  .cards td { padding: 4px 0; } .leads.cards .c-phone { white-space: normal; }
+  .cards .c-name { grid-area: name; } .cards .c-score { grid-area: score; justify-self: end; } .cards .c-phone { grid-area: phone; } .cards .c-status { grid-area: status; justify-self: end; }
+  .cards .c-site { grid-area: site; } .cards .c-online { grid-area: online; align-self: start; } .cards .c-act { grid-area: act; padding-top: 8px; }
+  .cards .td-name, .cards .td-name small { max-width: none; white-space: normal; overflow-wrap: anywhere; }
+  .cards .c-online > * { max-width: 100%; }
+  .cards .btn-xs { padding: 9px 14px; }
+  .is-owner #leads-table.cards tr { grid-template: 'pick name score' auto 'pick phone status' auto 'pick site site' auto 'pick online online' 1fr 'act act act' auto / auto minmax(0, 1fr) auto; }
+  .cards .pick-col { grid-area: pick; align-self: start; width: auto; }
 
   /* ════════════════════════════════════════════════════════════════════
      OWNER PORTAL
@@ -1341,8 +1347,12 @@
     .page { padding-bottom: calc(110px + env(safe-area-inset-bottom)); }
     .live-leads-grid { max-height: none; overflow: visible; }
     .log-console { height: 170px; overscroll-behavior: auto; }
+    #agent-log-container.visible { scroll-margin-top: 62px; } /* below the menu button */
   }
   /* Touch screens: the embedded map only takes the gesture after a tap. */
+  .map-wait { position: relative; }
+  .map-wait::after { content: 'Loading the map…'; position: absolute; inset: 0; z-index: 399; display: flex; align-items: center; justify-content: center; background: var(--surface2); color: var(--text-dim); font-size: 13px; }
+  .map-wait.map-fail::after { content: 'The map did not load. The list still works.'; }
   .map-touch-guard { position: absolute; inset: 0; z-index: 5; display: flex; align-items: flex-end; justify-content: center; padding-bottom: 10px; background: transparent; }
   .map-touch-guard span { background: rgba(0,0,0,0.65); color: #fff; font-size: 12px; padding: 5px 10px; border-radius: 12px; pointer-events: none; }
 </style>
@@ -1397,7 +1407,7 @@
     <div class="benefit-grid">
       <div class="benefit-card">
         <div class="benefit-title">1. Search an area</div>
-        <div class="benefit-desc">Choose a kind of business, a place and how far to look. A search usually takes a few minutes, and businesses appear as they are found.</div>
+        <div class="benefit-desc">Choose a kind of business, a place and how far to look. Businesses appear as they are found, the first ones usually within a minute.</div>
       </div>
       <div class="benefit-card">
         <div class="benefit-title">2. See who needs you</div>
@@ -1405,7 +1415,7 @@
       </div>
       <div class="benefit-card">
         <div class="benefit-title">3. Contact them</div>
-        <div class="benefit-desc">Call, email or message them on Instagram, and mark who replied so you never lose track.</div>
+        <div class="benefit-desc">Call them, or write on WhatsApp or Instagram, and mark who replied so you never lose track.</div>
       </div>
       <div class="benefit-card">
         <div class="benefit-title">Keep your list</div>
@@ -1471,9 +1481,9 @@
     <div class="auth-brand-panel">
       <div class="logo-title">⚡ LeadHunter AI</div>
       <h2>Never run out of businesses to pitch.</h2>
-      <p>Search by city and category, get a ranked list of leads with contact info and socials already filled in.</p>
+      <p>Pick a kind of business and a place. You get a list of businesses with no website, the best ones first.</p>
       <div class="auth-brand-feature"><span class="check">✓</span> 5 free searches, no card required</div>
-      <div class="auth-brand-feature"><span class="check">✓</span> Phone, email &amp; social handles included</div>
+      <div class="auth-brand-feature"><span class="check">✓</span> Phone numbers, plus Instagram and TikTok when we find them</div>
       <div class="auth-brand-feature"><span class="check">✓</span> Export to Excel or PDF anytime</div>
     </div>
     <div class="auth-form-panel">
@@ -1873,7 +1883,7 @@
             <div id="picker-touch-guard" class="map-touch-guard" style="display:none;" onclick="this.style.display='none'"><span>Tap to move the map</span></div>
             <iframe id="picker-frame" title="Search area preview" style="width:100%;height:100%;border:0;display:none;" loading="lazy" referrerpolicy="no-referrer-when-downgrade"></iframe>
             <div id="picker-canvas" style="height:100%;width:100%;display:none;"></div>
-            <div id="picker-placeholder" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;color:var(--text-dim);font-size:13px;padding:20px;pointer-events:none;">🗺️ Type a City / Area above to preview it on Google Maps — then drag to move around</div>
+            <div id="picker-placeholder" style="position:absolute;inset:0;background:#1a1f2e;display:flex;align-items:center;justify-content:center;text-align:center;color:var(--text-dim);font-size:13px;padding:20px;pointer-events:none;">🗺️ Type a City / Area above to preview it on Google Maps — then drag to move around</div>
           </div>
           <div id="picker-status" style="font-size:11.5px;color:var(--text-dim);margin-top:6px;display:flex;justify-content:space-between;gap:10px;align-items:center;">
             <span id="picker-status-text">Type a City / Area, Neighborhood or Zip — the map updates, and you can drag &amp; zoom it freely.</span>
@@ -1968,7 +1978,7 @@
 
       <div class="filter-bar" id="filter-bar">
         <div class="view-toggle">
-          <button class="view-btn active" id="view-table-btn" onclick="setLeadsView('table')">⊞ Table</button>
+          <button class="view-btn active" id="view-table-btn" onclick="setLeadsView('table')">☰ List</button>
           <button class="view-btn" id="view-map-btn" onclick="setLeadsView('map')">🗺 Map</button>
         </div>
         <button class="filter-tab active" data-filter="all">All</button>
@@ -1991,7 +2001,7 @@
       </div>
       <div class="panel" style="padding:0; overflow:hidden;">
         <div class="table-wrap">
-          <table id="leads-table">
+          <table id="leads-table" class="leads">
             <thead>
               <tr>
                 <th class="pick-col"></th>
@@ -2000,10 +2010,7 @@
                 <th>Website</th>
                 <th>Marketing</th>
                 <th>Phone</th>
-                <th>Email</th>
-                <th>Instagram</th>
-                <th>TikTok</th>
-                <th>LinkedIn</th>
+                <th>Social &amp; email</th>
                 <th>Status</th>
                 <th>Actions</th>
               </tr>
@@ -2216,10 +2223,10 @@
     </div>
     <div class="modal-body">
       <div class="table-wrap">
-        <table>
+        <table id="hm-table" class="leads">
           <thead>
             <tr>
-              <th>Business</th><th>Score</th><th>Website</th><th>Phone</th><th>Email</th><th>Status</th><th>Actions</th>
+              <th>Business</th><th>Score</th><th>Website</th><th>Phone</th><th>Social &amp; email</th><th>Status</th><th>Actions</th>
             </tr>
           </thead>
           <tbody id="hm-tbody"></tbody>
@@ -2233,7 +2240,7 @@
         <div id="hm-leads-map" style="height:100%;width:100%;"></div>
       </div>
       <div style="margin-top:12px;display:flex;gap:8px;align-items:center;">
-        <button class="view-btn active" id="hm-view-table-btn" onclick="setHistoryView('table')">⊞ Table</button>
+        <button class="view-btn active" id="hm-view-table-btn" onclick="setHistoryView('table')">☰ List</button>
         <button class="view-btn" id="hm-view-map-btn" onclick="setHistoryView('map')">🗺 Map</button>
       </div>
     </div>
@@ -2267,13 +2274,29 @@ const state = {
   researchExcludeNames: new Set(), // businesses already seen at this pin, across "Research this area" rounds
 };
 
-// True once the user scrolls #main during an active search — the completion
-// auto-scroll in showExportButtons() checks this so it never yanks the view
-// away from someone who's already deliberately looking somewhere else.
+// One search at a time. The big button says so from the first moment, so it never
+// looks like nothing happened, and it goes back to normal however the search ends.
+let runningId = null, startingNow = false;
+Object.defineProperties(state, {
+  activeSearchId: { get: () => runningId, set(v) { runningId = v; paintStartBtn(); } },
+  starting: { get: () => startingNow, set(v) { startingNow = v; paintStartBtn(); } },
+});
+function paintStartBtn() {
+  const on = !!runningId || startingNow;
+  document.getElementById('start-btn').innerHTML = on ? '<span class="status-spinner"></span>Searching…' : 'Find businesses';
+  document.body.classList.toggle('searching', on);
+}
+// Progress at the top of the screen, the businesses right below it. A tab in the
+// background never plays a smooth scroll, so there it jumps.
+function showProgress() {
+  document.getElementById('agent-log-container').scrollIntoView({ behavior: document.hidden ? 'auto' : 'smooth', block: 'start' });
+}
+// True once somebody scrolls, taps or types during a search: the page then stays
+// where they put it. (Not the 'scroll' event: our own scrolling fires that too.)
 let userScrolledDuringSearch = false;
-document.getElementById('main').addEventListener('scroll', () => {
-  if (state.activeSearchId) userScrolledDuringSearch = true;
-}, { passive: true });
+for (const ev of ['wheel', 'touchmove', 'keydown', 'pointerdown']) {
+  document.getElementById('main').addEventListener(ev, () => { userScrolledDuringSearch = true; }, { passive: true }); // every new search starts at false
+}
 
 // ============================================================
 //  LEAD NORMALIZATION
@@ -2329,7 +2352,9 @@ function navigateTo(page) {
   document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
   document.getElementById(`page-${page}`).classList.add('active');
   document.querySelector(`[data-page="${page}"]`).classList.add('active');
+  if (page !== state.currentPage) document.getElementById('main').scrollTop = 0; // start at the title, not where the last page was
   state.currentPage = page;
+  if (page === 'new-search' && state.activeSearchId) showProgress();
 
   if (page === 'all-leads') renderLeadsTable();
   if (page === 'history') renderHistory();
@@ -2735,7 +2760,7 @@ function connectWS() {
 
   state.ws.onopen = () => {
     state.wsConnected = true;
-    setStatus('connected', 'Connected');
+    setStatus(...(state.activeSearchId ? ['searching', 'Searching…'] : ['connected', 'Connected']));
     clearTimeout(state.wsReconnectTimer);
     resyncActiveSearch(); // catch up on anything missed while disconnected
   };
@@ -2899,6 +2924,7 @@ async function startSearch(opts = {}) {
     await resyncActiveSearch(); // maybe it already finished and we missed it
     if (state.activeSearchId) {
       showToast('info', '⏳', 'A search is still running — wait for it to finish, or press Stop first.');
+      showProgress();
       return;
     }
   }
@@ -2924,6 +2950,9 @@ async function startSearch(opts = {}) {
   try {
     state.starting = true;
     document.getElementById('start-btn').disabled = true;
+    document.getElementById('location-suggestions').classList.remove('open');
+    showRunning(!isResearch);
+    showProgress();
     // Pressed straight after typing: find the place first, but never hold the search up for it.
     if (!pickerState.lat && MAPS_MODE !== 'google') await Promise.race([geocodeTypedLocation(), new Promise(r => setTimeout(r, 4000))]);
 
@@ -2940,9 +2969,6 @@ async function startSearch(opts = {}) {
       fresh: !!(document.getElementById('fresh-results') && document.getElementById('fresh-results').checked),
     };
 
-    document.getElementById('location-suggestions').classList.remove('open');
-    showRunning(!isResearch);
-    document.getElementById('agent-log-container').scrollIntoView({ behavior: 'smooth', block: 'start' });
     appendLog('info', isResearch
       ? `Re-searching ${category} in ${location}${country ? ', ' + country : ''} — excluding ${payload.exclude_names.length} already found…`
       : `Starting AI search: ${category} in ${location}${country ? ', ' + country : ''}…`);
@@ -2996,7 +3022,7 @@ function showRunning(clean) {
   for (const id of ['export-btns', 'post-search-actions']) { const el = document.getElementById(id); el.style.display = 'none'; el.innerHTML = ''; }
   showLogPanel();
   showLiveLeadsPanel();
-  updateStatusBar('Searching. This usually takes a few minutes.', true);
+  updateStatusBar('Searching. Businesses appear below as they are found.', true);
   setStatus('searching', 'Searching…');
 }
 
@@ -3013,7 +3039,7 @@ async function resumeRunning() {
   state.activeSearchId = state.onScreen = running.id;
   showRunning(true);
   startEvent({ type: 'search_started' });
-  if (state.currentPage === 'new-search') document.getElementById('agent-log-container').scrollIntoView({ block: 'start' });
+  if (state.currentPage === 'new-search') showProgress();
   resyncActiveSearch();
 }
 
@@ -3257,6 +3283,7 @@ function showLogPanel() {
 
 function hideLogPanel() {
   document.getElementById('agent-log-container').classList.remove('visible');
+  if (!document.getElementById('live-leads-grid').children.length) document.getElementById('live-leads-container').classList.remove('visible');
 }
 
 function showLiveLeadsPanel() {
@@ -3276,8 +3303,8 @@ function showExportButtons(searchId, opts = {}) {
   if (!opts.total && !opts.noNewResults) return; // nothing to download or to continue from
   const buttonsHtml = `
     <button class="btn btn-amber btn-sm" type="button" onclick="researchThisArea(false)" title="Search this exact area again, skipping everything already found">🔁 Re-search</button>
-    ${opts.total ? `<a class="btn btn-ghost btn-sm" href="/api/export/${searchId}/excel" target="_blank">📥 Export Excel</a>
-    <a class="btn btn-ghost btn-sm" href="/api/export/${searchId}/pdf" target="_blank">📄 Export PDF</a>` : ''}
+    ${opts.total ? `<a class="btn btn-ghost btn-sm" href="${exportUrl(searchId, 'excel')}" target="_blank">📥 Export Excel</a>
+    <a class="btn btn-ghost btn-sm" href="${exportUrl(searchId, 'pdf')}" target="_blank">📄 Export PDF</a>` : ''}
   `;
   const noNewHtml = opts.noNewResults ? `
     <div style="width:100%;margin-top:10px;padding:10px 12px;border:1px solid var(--border);border-radius:var(--radius);background:rgba(255,255,255,0.03);font-size:13px;color:var(--text-dim);display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;">
@@ -3299,15 +3326,8 @@ function showExportButtons(searchId, opts = {}) {
   if (bottom) {
     bottom.style.display = 'flex';
     bottom.innerHTML = `<span style="font-size:12.5px;color:var(--text-dim);margin-right:auto;">✅ Search done — ${opts.researchMode ? 're-search complete' : 'ready for follow-ups'}:</span>` + buttonsHtml + noNewHtml;
-    // Nudge the completion bar into view — but only if the user hasn't
-    // already scrolled somewhere on their own during this search; forcing
-    // their view around after they've deliberately moved is what made this
-    // feel like it was fighting them. block:'end' (not 'center') so it
-    // actually lands at the true bottom instead of stopping short of it.
-    if (!userScrolledDuringSearch) {
-      try { bottom.scrollIntoView({ behavior: 'smooth', block: 'end' }); } catch {}
-    }
   }
+  if (!userScrolledDuringSearch) showProgress(); // "Done" on top, the first businesses below it
 }
 
 // ============================================================
@@ -3500,6 +3520,27 @@ function pickAllLeads() {
   document.querySelectorAll('[data-pick-lead]').forEach(c => { c.checked = !all; }); paintPicked();
 }
 
+// Everything a business has online in one cell, so the list has no empty columns.
+function onlineCell(lead) {
+  const at = h => '@' + escHtml(String(h).replace('@', '')), li = safeUrl(lead.linkedin || lead.linkedinCompanyUrl || lead.linkedin_company_url);
+  const ig = lead.instagram || lead.instagramHandle || lead.instagram_handle, tt = lead.tiktokHandle || lead.tiktok_handle;
+  const has = [
+    ig && `<span class="truncate">📸 ${at(ig)}</span>`,
+    tt && `<span class="truncate">🎵 ${at(tt)}</span>`,
+    lead.email && `<a class="truncate" href="mailto:${escHtml(lead.email)}" onclick="event.stopPropagation()" style="color:var(--blue)">✉️ ${escHtml(lead.email)}</a>`,
+    li && `<a href="${escHtml(li)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:var(--blue)">💼 LinkedIn</a>`,
+  ].filter(Boolean).join('');
+  return `<td class="td-dim c-online${has ? '' : ' c-none'}">${has || '–'}</td>`;
+}
+// Cards when the table would be cut off, a table when it fits. Measured, so it is right on every screen.
+function fitTable(id) {
+  const table = document.getElementById(id), room = table.parentElement.clientWidth;
+  if (!room) return; // not on the screen now; checked again when it is opened
+  table.classList.remove('cards');
+  table.classList.toggle('cards', table.offsetWidth > room + 1);
+}
+window.addEventListener('resize', () => requestAnimationFrame(() => { fitTable('leads-table'); fitTable('hm-table'); })); // a frame later, when the menu has moved too
+
 function renderLeadsTable() {
   if (state.leadsView === 'map') renderLeadsMap(); // the filters and the search box work on the map too
   const tbody = document.getElementById('leads-tbody');
@@ -3551,24 +3592,21 @@ function renderLeadsTable() {
     tr.onclick = () => openLeadModal(id);
     tr.innerHTML = `
       <td class="pick-col" onclick="event.stopPropagation()"><input type="checkbox" data-pick-lead="${escHtml(id)}" ${pickedLeads.has(id) ? 'checked' : ''} onchange="pickLead(this)" aria-label="Select ${escHtml(lead.businessName || lead.name || '')}"></td>
-      <td><div class="td-name truncate">${escHtml(lead.businessName || lead.name || '–')}
+      <td class="c-name"><div class="td-name truncate">${escHtml(lead.businessName || lead.name || '–')}
         <small>${escHtml(lead.category || '')}${lead.city ? ' · ' + escHtml(lead.city) : ''}</small>
       </div></td>
-      <td><div class="${scoreBadgeClass(score)} score-badge">${score}</div></td>
-      <td>${wsBadgeHtml(wsStatus)}</td>
-      <td>
+      <td class="c-score"><div class="${scoreBadgeClass(score)} score-badge">${score}</div></td>
+      <td class="c-site">${wsBadgeHtml(wsStatus)}</td>
+      <td class="c-mkt">
         <div class="mkt-bar-wrap">
           <div class="mkt-bar"><div class="mkt-bar-fill" style="width:${mktScore*10}%;background:${mktBarColor(mktScore)}"></div></div>
           <span style="font-size:12px;color:var(--text-dim)">${mktScore}</span>
         </div>
       </td>
-      <td class="td-dim">${escHtml(lead.phone || '–')}</td>
-      <td class="td-dim truncate" style="max-width:140px;">${lead.email ? `<a href="mailto:${escHtml(lead.email)}" onclick="event.stopPropagation()" style="color:var(--blue)">${escHtml(lead.email)}</a>` : '–'}</td>
-      <td class="td-dim">${(() => { const h = lead.instagram || lead.instagramHandle || lead.instagram_handle; return h ? `@${escHtml(String(h).replace('@',''))}` : '–'; })()}</td>
-      <td class="td-dim">${(() => { const t = lead.tiktokHandle || lead.tiktok_handle; return t ? `🎵 @${escHtml(String(t).replace('@',''))}` : '–'; })()}</td>
-      <td class="td-dim">${(() => { const u = safeUrl(lead.linkedin || lead.linkedinCompanyUrl || lead.linkedin_company_url); return u ? `<a href="${escHtml(u)}" target="_blank" onclick="event.stopPropagation()" style="color:var(--blue)">Link</a>` : '–'; })()}</td>
-      <td>${statusChipHtml(status)}</td>
-      <td><div class="td-actions" onclick="event.stopPropagation()">
+      <td class="td-dim c-phone">${escHtml(lead.phone || '–')}</td>
+      ${onlineCell(lead)}
+      <td class="c-status">${statusChipHtml(status)}</td>
+      <td class="c-act"><div class="td-actions" onclick="event.stopPropagation()">
         <a class="btn btn-ghost btn-xs" href="${googleSearchUrl(lead)}" target="_blank" rel="noopener">🔎 Google</a>
         <button class="btn btn-ghost btn-xs" onclick="openLeadModal('${id}')">View</button>
         <button class="btn btn-red btn-xs" onclick="deleteLead('${id}')">✕</button>
@@ -3576,6 +3614,7 @@ function renderLeadsTable() {
     `;
     tbody.appendChild(tr);
   });
+  fitTable('leads-table');
 }
 
 // Filter tabs
@@ -3907,7 +3946,6 @@ function renderHistory() {
     const id = search.id || search._id;
     const status = search.status || 'done';
     const leadsCount = search.leadsFound ?? search.totalLeads ?? 0;
-    const date = search.createdAt ? new Date(search.createdAt).toLocaleString() : '–';
     const card = document.createElement('div');
     card.className = 'history-card';
     card.onclick = () => openHistoryModal(id);
@@ -3915,7 +3953,7 @@ function renderHistory() {
       <div class="history-card-header">
         <div>
           <div class="history-card-title">${escHtml(search.category || '–')} in ${escHtml(search.location || '–')}</div>
-          <div class="history-card-date">${date} · ${search.mode === 'efficient' ? '⚡ Efficient' : '🔍 Thorough'}</div>
+          <div class="history-card-date">${fmtWhen(search.createdAt)} · ${search.mode === 'efficient' ? '⚡ Efficient' : '🔍 Thorough'}</div>
         </div>
         <div style="display:flex;gap:6px;align-items:flex-start">
           ${runBadgeHtml(status)}
@@ -3929,7 +3967,7 @@ function renderHistory() {
         </div>
         <div class="history-meta-item">
           <div class="history-meta-label">Radius</div>
-          <div class="history-meta-value">${escHtml(search.radius || '–')}</div>
+          <div class="history-meta-value">${search.radius ? `${escHtml(search.radius)} km` : '–'}</div>
         </div>
         <div class="history-meta-item">
           <div class="history-meta-label">Count</div>
@@ -3945,8 +3983,8 @@ function renderHistory() {
         <button class="btn btn-red btn-sm" onclick="event.stopPropagation();stopSearchById('${id}')">■ Stop</button>
       </div>` : ''}
       <div style="margin-top:12px;display:flex;gap:8px;">
-        <a class="btn btn-ghost btn-xs" href="/api/export/${id}/excel" target="_blank" onclick="event.stopPropagation()">📥 Excel</a>
-        <a class="btn btn-ghost btn-xs" href="/api/export/${id}/pdf" target="_blank" onclick="event.stopPropagation()">📄 PDF</a>
+        <a class="btn btn-ghost btn-xs" href="${exportUrl(id, 'excel')}" target="_blank" onclick="event.stopPropagation()">📥 Excel</a>
+        <a class="btn btn-ghost btn-xs" href="${exportUrl(id, 'pdf')}" target="_blank" onclick="event.stopPropagation()">📄 PDF</a>
         <button class="btn btn-amber btn-xs" type="button" onclick="event.stopPropagation();findMoreFromHistory('${id}')" title="Scan this same place again and get different businesses">🔁 Find more</button>
       </div>
     `;
@@ -4004,7 +4042,7 @@ async function openHistoryModal(searchId) {
   document.getElementById('hm-title').textContent =
     `${search ? search.category : ''} — ${search ? search.location : ''} results`;
   document.getElementById('hm-sub').textContent = search
-    ? `${new Date(search.createdAt||Date.now()).toLocaleString()} · ${search.status || 'done'}`
+    ? `${fmtWhen(search.createdAt)} · ${search.status || 'done'}`
     : '';
 
   // Try to load leads from API
@@ -4036,13 +4074,13 @@ async function openHistoryModal(searchId) {
       tr.dataset.leadId = id;
       tr.onclick = () => { closeHistoryModal(); openLeadModal(id); };
       tr.innerHTML = `
-        <td><div class="td-name">${escHtml(lead.businessName||lead.name||'–')}</div></td>
-        <td><div class="${scoreBadgeClass(score)} score-badge">${score}</div></td>
-        <td>${wsBadgeHtml(wsStatus)}</td>
-        <td class="td-dim">${escHtml(lead.phone||'–')}</td>
-        <td class="td-dim">${escHtml(lead.email||'–')}</td>
-        <td>${statusChipHtml(status)}</td>
-        <td><button class="btn btn-ghost btn-xs" onclick="event.stopPropagation();closeHistoryModal();openLeadModal('${id}')">View</button></td>
+        <td class="c-name"><div class="td-name">${escHtml(lead.businessName||lead.name||'–')}</div></td>
+        <td class="c-score"><div class="${scoreBadgeClass(score)} score-badge">${score}</div></td>
+        <td class="c-site">${wsBadgeHtml(wsStatus)}</td>
+        <td class="td-dim c-phone">${escHtml(lead.phone||'–')}</td>
+        ${onlineCell(lead)}
+        <td class="c-status">${statusChipHtml(status)}</td>
+        <td class="c-act"><button class="btn btn-ghost btn-xs" onclick="event.stopPropagation();closeHistoryModal();openLeadModal('${id}')">View</button></td>
       `;
       tbody.appendChild(tr);
     });
@@ -4152,14 +4190,10 @@ async function renderAnalytics() {
     { label: 'Converted', value: converted, color: 'var(--green)' },
   ];
   const funnelMax = Math.max(total, 1);
-  document.getElementById('chart-funnel').innerHTML = funnelSteps.map((step, i) => {
+  document.getElementById('chart-funnel').innerHTML = funnelSteps.map(step => {
     const pct = Math.max(Math.round((step.value / funnelMax) * 100), step.value > 0 ? 10 : 2);
-    const marginPct = Math.round((100 - pct) / 2);
-    return `<div class="funnel-step" style="width:${pct}%;margin-left:${marginPct}%;background:${step.color};">
-      ${step.value}
-      <span class="funnel-step-label">${step.label} (${step.value})</span>
-    </div>`;
-  }).join('') || '<div class="text-dim">No data yet</div>';
+    return `<div class="bar-row"><div class="bar-label">${step.label}</div><div class="funnel-track"><div class="funnel-step" style="width:${pct}%;background:${step.value ? step.color : 'var(--surface2)'};${step.value ? '' : 'min-width:28px;color:var(--text-dim);'}">${step.value}</div></div></div>`;
+  }).join('');
 }
 
 // ============================================================
@@ -4221,7 +4255,10 @@ function loadOwnerStats() {
 let ownerUsers = [];
 let ownerMessages = [];
 
-function fmtDate(iso) { return iso ? new Date(iso).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '—'; }
+// The database writes UTC without saying so ("2026-12-25 19:11:00"). Read as UTC, everyone sees their own time.
+function asDate(t) { return new Date(typeof t === 'string' && /^\d{4}-\d\d-\d\d \d\d:\d\d/.test(t) ? t.replace(' ', 'T') + 'Z' : t); }
+function fmtDate(t) { return t ? asDate(t).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' }) : '—'; }
+function fmtWhen(t) { return t ? asDate(t).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }) : '–'; }
 
 function renderOwnerUsers() {
   const tbody = document.getElementById('owner-users-tbody');
@@ -4353,10 +4390,10 @@ function loadOwnerMessages() {
       <div class="panel" style="padding:14px 16px;">
         <div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12.5px;color:var(--text-dim);margin-bottom:6px;">
           <span><strong style="color:var(--text);">${escHtml(m.name || 'Anonymous')}</strong> &middot; ${escHtml(m.email || '')}</span>
-          <span>${m.created_at ? new Date(m.created_at).toLocaleString() : ''}</span>
+          <span>${fmtWhen(m.created_at)}</span>
         </div>
         <div style="font-size:13px;color:var(--text);white-space:pre-wrap;">${escHtml(m.message || '')}</div>
-        ${m.replied_at ? `<div style="margin-top:8px;font-size:12px;color:var(--green);">✓ Replied ${new Date(m.replied_at).toLocaleDateString()}</div>` : ''}
+        ${m.replied_at ? `<div style="margin-top:8px;font-size:12px;color:var(--green);">✓ Replied ${fmtDate(m.replied_at)}</div>` : ''}
         <div style="margin-top:10px;">
           <button class="btn btn-ghost btn-sm" onclick="toggleReply('${escHtml(m.id)}')">${m.replied_at ? 'Reply again' : 'Reply'}</button>
           <div id="reply-box-${escHtml(m.id)}" style="display:none;margin-top:8px;">
@@ -4392,7 +4429,7 @@ function loadOwnerAudit() {
   return apiFetch('/api/owner/audit').then(r => r.json()).then(rows => {
     const tb = document.getElementById('owner-audit-tbody');
     if (!Array.isArray(rows) || !rows.length) { tb.innerHTML = '<tr><td colspan="4" style="color:var(--text-dim);">Nothing yet — actions you take on customers will be listed here.</td></tr>'; return; }
-    tb.innerHTML = rows.map(r => `<tr><td>${new Date(String(r.created_at).replace(' ', 'T') + 'Z').toLocaleString()}</td><td>${escHtml(r.action)}</td><td>${escHtml(r.target_email || '')}</td><td>${escHtml(r.detail || '')}</td></tr>`).join('');
+    tb.innerHTML = rows.map(r => `<tr><td>${fmtWhen(r.created_at)}</td><td>${escHtml(r.action)}</td><td>${escHtml(r.target_email || '')}</td><td>${escHtml(r.detail || '')}</td></tr>`).join('');
   }).catch(() => {});
 }
 
@@ -4402,7 +4439,7 @@ async function loadOwnerClaude() {
   const el = document.getElementById('owner-claude');
   const r = await apiFetch('/api/claude/connections').catch(() => null);
   if (!r || !r.ok) { el.textContent = 'Could not load this. Tap Refresh to try again.'; return; }
-  const d = await r.json(), when = t => t ? new Date(t).toLocaleString() : 'not yet';
+  const d = await r.json(), when = t => t ? fmtWhen(t) : 'not yet';
   el.innerHTML = `<p style="margin:0 0 8px;">Add this address as a custom connector in Claude, then log in with your owner account.</p>
     <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px;"><code style="overflow-wrap:anywhere;color:var(--text);">${escHtml(d.url)}</code><button class="btn btn-ghost btn-sm" data-copy-url>Copy</button></div>
     ${d.connections.length ? d.connections.map(c => `<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:10px 12px;background:var(--surface2);border-radius:var(--radius);margin-bottom:6px;"><span><strong style="color:var(--text);">${escHtml(c.client_name)}</strong><br>Last used: ${escHtml(when(c.last_used_at))}</span><button class="btn btn-ghost btn-sm" data-disconnect="${escHtml(c.id)}">Disconnect</button></div>`).join('') : 'Nothing is connected.'}`;
@@ -4550,13 +4587,18 @@ async function runPaypalSetup() {
 // ============================================================
 //  EXPORT
 // ============================================================
+// The time zone goes with it, so the dates in the file are the customer's own.
+const exportUrl = (id, kind) => `/api/export/${id}/${kind}?tz=${encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || '')}`;
+const downloadNote = () => showToast('success', '📥', 'Downloading. Look in your Downloads folder.');
+document.addEventListener('click', e => { if (e.target.closest('a[href^="/api/export/"]')) downloadNote(); }, true);
 function exportAll(format) {
   if (!state.allLeads.length) {
     showToast('warn', '⚠️', 'No leads to export.');
     return;
   }
   // The server supports 'all' — exports EVERY lead, not just one search's.
-  window.open(`/api/export/all/${format}`, '_blank');
+  window.open(exportUrl('all', format), '_blank');
+  downloadNote();
 }
 
 // ============================================================
@@ -4841,13 +4883,17 @@ function refreshEmbed() {
   const placeholder = document.getElementById('picker-placeholder');
   if (!frame) return;
   const src = pickerEmbedSrc();
-  const show = !!src;
+  const show = !!src, other = show && frame.getAttribute('src') !== src;
   frame.style.display = show ? 'block' : 'none';
-  if (placeholder) placeholder.style.display = show ? 'none' : 'flex';
+  if (other) frame.dataset.ready = '';
+  frame.onload = () => { frame.dataset.ready = '1'; if (frame.style.display !== 'none') placeholder.style.display = 'none'; };
+  placeholder.dataset.hint = placeholder.dataset.hint || placeholder.textContent;
+  placeholder.textContent = show ? 'Loading the map…' : placeholder.dataset.hint;
+  placeholder.style.display = show && frame.dataset.ready ? 'none' : 'flex';
   // Touch screens: the embedded map would swallow every swipe — cover it until tapped.
   const guard = document.getElementById('picker-touch-guard');
   if (guard) guard.style.display = (show && (('ontouchstart' in window) || navigator.maxTouchPoints > 0)) ? 'flex' : 'none';
-  if (show && frame.getAttribute('src') !== src) frame.setAttribute('src', src);
+  if (other) frame.setAttribute('src', src);
   updateOpenLink();
 }
 
@@ -5001,7 +5047,8 @@ let pickerRefreshTimer = null;
 // ============================================================
 // The map library loads the first time a map is opened, not on every visit.
 let leafletReady = null;
-function withLeaflet(draw) {
+function withLeaflet(id, draw) {
+  if (!window.L) document.getElementById(id).classList.add('map-wait');
   leafletReady = leafletReady || Promise.all([['link', 'leaflet.css'], ['script', 'leaflet.js']].map(([tag, file]) => new Promise((ok, no) => {
     const el = document.createElement(tag);
     if (tag === 'link') { el.rel = 'stylesheet'; el.href = '/vendor/leaflet/' + file; } else el.src = '/vendor/leaflet/' + file;
@@ -5010,9 +5057,12 @@ function withLeaflet(draw) {
   return leafletReady.then(draw, () => { leafletReady = null; showToast('error', '⚠️', 'Could not load the map. Check your connection.'); });
 }
 function newMap(id) {
-  document.getElementById(id).innerHTML = '';
-  const map = L.map(id);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors', maxZoom: 19 }).addTo(map);
+  const box = document.getElementById(id), map = (box.innerHTML = '', L.map(id));
+  const tiles = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors', maxZoom: 19 });
+  box.className += ' map-wait';
+  tiles.once('tileload', () => box.classList.remove('map-wait'));
+  tiles.once('tileerror', () => box.classList.add('map-fail'));
+  tiles.addTo(map);
   return map;
 }
 let leadsMapInstance = null;
@@ -5027,6 +5077,7 @@ function setLeadsView(mode) {
   if (mode === 'table') {
     tablePanel.style.display = '';
     mapContainer.style.display = 'none';
+    fitTable('leads-table');
   } else {
     tablePanel.style.display = 'none';
     mapContainer.style.display = '';
@@ -5059,7 +5110,7 @@ function renderLeadsMap() {
     document.getElementById('leads-map').innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:var(--text-dim);flex-direction:column;gap:12px;background:var(--surface2)"><div style="font-size:36px">🗺️</div><div>Nothing here has a place on the map yet</div></div>';
     return;
   }
-  withLeaflet(() => drawLeadsMap(mapped));
+  withLeaflet('leads-map', () => drawLeadsMap(mapped));
 }
 
 function drawLeadsMap(mapped) {
@@ -5149,6 +5200,7 @@ function setHistoryView(mode) {
   if (mode === 'table') {
     tableWrap.style.display = '';
     mapContainer.style.display = 'none';
+    fitTable('hm-table');
   } else {
     tableWrap.style.display = 'none';
     mapContainer.style.display = '';
@@ -5170,7 +5222,7 @@ function renderHistoryMap() {
     document.getElementById('hm-leads-map').innerHTML = '<div style="display:flex;align-items:center;justify-content:center;height:100%;color:var(--text-dim);flex-direction:column;gap:12px;background:var(--surface2)"><div style="font-size:32px">🗺️</div><div>No coordinates for these leads</div></div>';
     return;
   }
-  withLeaflet(() => drawHistoryMap(mapped));
+  withLeaflet('hm-leads-map', () => drawHistoryMap(mapped));
 }
 
 function drawHistoryMap(mapped) {
@@ -5410,6 +5462,7 @@ async function submitAuth() {
     if (!res.ok) { errEl.textContent = data.error || 'Something went wrong.'; errEl.style.display = 'block'; return; }
     if (authMode === 'forgot') {
       infoEl.textContent = data.message || 'If an account exists for that email, a reset link is on its way.';
+      infoEl.style.color = data.mail === false ? 'var(--amber)' : 'var(--green)';
       infoEl.style.display = 'block';
       return;
     }
@@ -5417,6 +5470,7 @@ async function submitAuth() {
       resetToken = null;
       setAuthMode('login');
       infoEl.textContent = 'Password updated. Log in with your new password.';
+      infoEl.style.color = 'var(--green)';
       infoEl.style.display = 'block';
       return;
     }
@@ -5781,7 +5835,7 @@ const PRICING_CARDS = [
     features: [
       ['✓', '5 searches in total', true],
       ['✓', 'Up to 6 businesses per search, up to 5 km', true],
-      ['✓', 'Phone numbers and Instagram', true],
+      ['✓', 'Phone numbers, Instagram and TikTok', true],
       ['✓', 'Excel and PDF download', true],
       ['✗', 'AI deep research', false],
     ],
@@ -5857,7 +5911,7 @@ function renderPricingCards(currentTier, sub) {
       <div style="flex:1;border-top:1px solid var(--border);padding-top:24px;">
         <div style="font-size:12px;font-weight:600;color:${card.accent || 'var(--text-dim)'};margin-bottom:12px;">INCLUDES:</div>
         <div style="display:flex;flex-direction:column;gap:10px;font-size:13px;color:${card.key === 'free' ? 'var(--text-dim)' : 'var(--text)'};">
-          ${card.features.map(([mark, text, ok]) => `<div${ok ? '' : ' style="opacity:0.5;"'}>${mark} ${escHtml(text)}</div>`).join('')}
+          ${card.features.map(([mark, text, ok]) => `<div${ok ? '' : ' style="opacity:0.75;"'}>${mark} ${escHtml(text)}</div>`).join('')}
         </div>
       </div>
     </div>
@@ -6054,32 +6108,15 @@ async function init() {
   connectWS();
   Promise.resolve(initPickerMap()).then(() => applyHome(true)).catch(() => {}); // open the form already filled with the saved home
 
-  // Load existing searches and leads from API
-  try {
-    const [searchRes, statsRes] = await Promise.allSettled([
-      apiFetch('/api/searches'),
-      apiFetch('/api/stats'),
-    ]);
-
-    if (searchRes.status === 'fulfilled' && searchRes.value.ok) {
-      const rows = await searchRes.value.json();
-      state.allSearches = Array.isArray(rows) ? rows.map(normalizeSearch) : rows;
-    }
-  } catch {}
-
-  // Load ALL saved leads in one call (snake_case DB rows → normalized so every
-  // field renders). The old per-search loop only loaded the last 5 searches,
-  // which made older leads invisible after a refresh.
-  try {
-    const res = await apiFetch('/api/leads');
-    if (res.ok) {
-      const rows = await res.json();
-      if (Array.isArray(rows)) state.allLeads = rows.map(normalizeLead);
-    }
-  } catch {}
-
+  // Everything saved earlier (database rows, normalized so every field shows).
+  const load = async (path, key, fix) => { const r = await apiFetch(path); if (!r.ok) throw new Error(r.status); state[key] = (await r.json()).map(fix); };
+  document.body.classList.add('loading-data'); // "Loading…", not "No leads found", until we know
+  const got = await Promise.allSettled([load('/api/searches', 'allSearches', normalizeSearch), load('/api/leads', 'allLeads', normalizeLead)]);
+  document.body.classList.remove('loading-data');
+  if (got.some(x => x.status === 'rejected')) showToast('error', '⚠️', 'Could not load your saved leads. They are safe. Check your connection and reload the page.');
   updateBadge();
-  if (state.currentPage === 'all-leads') renderLeadsTable();
+  const open = { 'all-leads': renderLeadsTable, history: renderHistory, analytics: renderAnalytics }[state.currentPage]; // opened before the data was here
+  if (open) open();
   resumeRunning();
 }
 

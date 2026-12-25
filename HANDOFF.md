@@ -483,6 +483,7 @@ The app is now mainly the owner's own tool, run by Claude through a custom conne
 ### Made ready for many customers (25 December 2026)
 
 - **Seen working on the live site:** a visitor's real search (three businesses in five seconds), Excel and PDF, the data after an update, limits per visitor, and PayPal's test checkout for both plans up to its login page.
+- **Tested as a new customer in normal Chrome (25 December 2026):** place suggestions, map, live search, reload, sign-up keeping the guest's businesses, log out and in, plans, help message. All worked. What was confusing on screen is fixed, see "Screen rules" below.
 - **Not tried yet:** paying and refunding with a sandbox buyer, emails (no `BREVO_API_KEY` yet), a real WhatsApp message to a business.
 
 - **Who is who on the internet:** `clientIp()` in `lib/rate-limit.js` trusts `X-Real-IP` only on Railway, where the edge sets it. Never read `X-Forwarded-For` for a limit: a visitor can write anything in it.
@@ -497,3 +498,11 @@ The app is now mainly the owner's own tool, run by Claude through a custom conne
 - **One screen, many searches:** `state.onScreen` in `public/index.html` is the search being shown. News about any other search only updates the lists. `resumeRunning()` picks up a running search after a reload.
 - **Load test on one machine with fake suppliers:** 100 visitors in a few seconds, all finished, nobody saw another person's results, under 300 MB of memory. Real suppliers are slower, so real searches queue longer.
 
+### Screen rules (25 December 2026)
+
+- **Lists of businesses** (`#leads-table`, `#hm-table`): `fitTable()` measures. If the table fits it is a table, if not every business is a card (class `cards`). Call it after filling or showing such a list. Instagram, TikTok, email and LinkedIn share one column (`onlineCell`).
+- **Times:** the database keeps UTC without saying so. Show a time only through `fmtDate` or `fmtWhen`, never `new Date(text)` directly: that was 3 hours off in Riyadh. Excel and PDF get the customer's time zone from `?tz=` (`exportUrl`).
+- **During a search** the big button says "Searching…" and the progress moves to the top of the screen at once, before the place is looked up. The page stops moving by itself as soon as the person scrolls, taps or types.
+- **Barbers and salons:** `isOtherSalon` in `agent/categories.js` keeps beauty salons out of a barber search and barbers out of "Salons", unless Google's label or the name says both. "Hair salon" keeps everything.
+- **Colours:** links are amber, and `--text-muted` is the darkest grey that can still be read on the dark background. Do not go darker.
+- Promise only what a search really gives: phone numbers, plus Instagram and TikTok when found. Emails are rare.

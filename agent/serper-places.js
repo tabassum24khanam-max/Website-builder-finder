@@ -16,6 +16,7 @@ const {
   whatsappPhoneFromUrl, arabicNameTokens,
 } = require('./util');
 const { geocodeBest } = require('./osm');
+const { isOffCategory, isOtherSalon } = require('./categories');
 
 // ── Chain / franchise / SEO-spam fast filter ─────────────────────────────────
 const { isChain: isChainBase } = require('./chains');
@@ -245,7 +246,8 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
       if (/(permanently|temporarily) closed|مغلق (نهائي|مؤقت)/i.test(JSON.stringify(facts))) { log(`⏭️  Closed, skipped: ${name}`); continue; }
       if (isChain(name, category)) { log(`⏭️  Chain/listing skipped: ${name}`); continue; }
       const gLabel = p.category || p.type || (Array.isArray(p.types) ? p.types[0] : '');
-      if (require('./categories').isOffCategory(category, gLabel, name)) { log(`⏭️  Different type of business skipped: ${name} (${gLabel})`); continue; }
+      const labels = [p.category, p.type, ...(Array.isArray(p.types) ? p.types : [])].filter(Boolean).join(', ');
+      if (isOffCategory(category, gLabel, name) || isOtherSalon(category, labels, name)) { log(`⏭️  Different type of business skipped: ${name} (${gLabel})`); continue; }
       if (isAreaEcho(name, areaEchoText)) { log(`⏭️  Map label skipped: ${name}`); continue; }
 
       // Small businesses often put an Instagram/TikTok/Linktree URL where the

@@ -155,7 +155,7 @@ router.post('/logout', (req, res) => {
 router.post('/forgot', forgotLimiter, async (req, res) => {
   const email = String((req.body && req.body.email) || '').trim().toLowerCase();
   if (!EMAIL_RE.test(email)) return res.status(400).json({ error: 'Enter a valid email address.' });
-  res.json({ success: true, message: mailWorks()
+  res.json({ success: true, mail: mailWorks(), message: mailWorks()
     ? 'If an account exists for that email, a reset link is on its way. It can take a few minutes. Check your spam folder too.'
     : 'We cannot send emails right now. Write to us with Help / Contact, from the same email address, and we will send you a link by hand.' });
 
