@@ -51,7 +51,7 @@ function coordsFromText(t) {
 async function geocodeText(text, country) {
   if (!text) return null;
   const full = country && !text.toLowerCase().includes(country.toLowerCase()) ? `${text}, ${country}` : text;
-  const free = await withTimeout(remember(['place', full], () => geocode(full)), 5000, null);
+  const free = await withTimeout(remember(['place2', full], () => geocode(full)), 7000, null);
   if (free) return { lat: free.lat, lng: free.lng };
   try {
     // anchor with a business term — Serper /places returns nothing for a bare

@@ -133,6 +133,13 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
   // ── Resolve a precise search center (the linchpin of locality) ──────────────
   let center = null, precision = 'city';
   let resolvedArea = (neighborhood || '').trim(); // best human area label for the query
+  // "Al Olaya, Riyadh" already names its area. The map's own name for that spot
+  // (perhaps "Al `Ulayya") next to it would only confuse Google.
+  const bare = v => normalizeForMatch(String(v || '').replace(/\bdistrict\b/gi, ''));
+  const areaLabel = (area, town) => {
+    const typed = bare(city);
+    return (bare(area) && typed.includes(bare(area))) || (bare(town) && typed.indexOf(bare(town)) > 0) ? '' : String(area || '').replace(/[`ʿʾ]/g, '');
+  };
   if (lat && lng) {
     center = { lat, lng }; precision = 'precise';
     log(`📍 Using map pin: ${(+lat).toFixed(4)}, ${(+lng).toFixed(4)}`);
@@ -144,20 +151,20 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
       const { reverseGeocode } = require('./osm');
       const rev = await withTimeout(require('./memory').remember(['rev', Math.round(+lat * 1000), Math.round(+lng * 1000)], () => reverseGeocode(+lat, +lng)), 7000, null);
       if (rev) {
-        resolvedArea = rev.neighborhood || '';
         if (!city) city = rev.city || city;
+        resolvedArea = areaLabel(rev.neighborhood, rev.city);
         if (resolvedArea) log(`📍 Pin is in: ${resolvedArea}${city ? ', ' + city : ''}`);
       }
     }
   } else {
-    const geo = await withTimeout(require('./memory').remember(['geo', neighborhood, city, zip, country], () => geocodeBest({ neighborhood, city, zip, country })), 8000, null);
+    const geo = await withTimeout(require('./memory').remember(['geo2', neighborhood, city, zip, country], () => geocodeBest({ neighborhood, city, zip, country })), 8000, null);
     if (geo) {
       center = geo.precision === 'region' ? null : { lat: geo.lat, lng: geo.lng }; precision = geo.precision;
       const a = geo.address || {};
       if (!city) city = a.city || a.town || a.state || city;
       // Pull the actual district/neighbourhood name (e.g. a zip → "Al Rawdah")
       // so the search queries target it, not the whole city.
-      if (!resolvedArea) resolvedArea = a.neighbourhood || a.suburb || a.city_district || a.quarter || a.residential || '';
+      if (!resolvedArea) resolvedArea = areaLabel(a.neighbourhood || a.suburb || a.city_district || a.quarter || a.residential, a.city || a.town || a.state);
       log(`📍 Search center: ${geo.lat.toFixed(4)},${geo.lng.toFixed(4)} — ${(geo.display || '').slice(0, 55)} [${precision}]`);
     } else {
       // Nominatim failed (commonly throttled on cloud IPs) — geocode via Google,
@@ -187,11 +194,8 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
 
   // Human-readable area for the query text. Prefer the most specific label we
   // have (typed/resolved district → zip+city → city). Never a bare zip alone.
-  // "Al Yasmin District, Riyadh" already names its area: don't say it twice.
-  const bare = v => normalizeForMatch(String(v || '').replace(/\bdistrict\b/gi, ''));
-  const named = resolvedArea && bare(resolvedArea) && bare(city).includes(bare(resolvedArea));
   const areaText =
-    [named ? '' : resolvedArea, city].filter(Boolean).join(', ') ||
+    [resolvedArea, city].filter(Boolean).join(', ') ||
     (zip && city ? `${zip}, ${city}` : '') ||
     [city, country].filter(Boolean).join(', ') ||
     [zip, country].filter(Boolean).join(' ') ||

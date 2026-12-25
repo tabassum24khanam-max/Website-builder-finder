@@ -2246,6 +2246,7 @@
 <!-- ===== TOAST CONTAINER ===== -->
 <div id="toast-container"></div>
 
+<script src="/places.js" defer></script>
 <script>
 // ============================================================
 //  STATE
@@ -4669,7 +4670,6 @@ document.getElementById('location-input').addEventListener('keydown', e => { if 
 // Two sources, each for what it allows and does well. While you type, Photon
 // suggests cities and districts. Once you finish, OpenStreetMap finds the exact
 // place (it knows small areas far better, but forbids being asked on every key).
-const tidyPlace = v => String(v || '').replace(/\s+(governorate|region|province|emirate|division|municipality)$/i, '').trim();
 function makePlace(name, near, rest, country, zip, lat, lng) {
   near = tidyPlace(near);
   const display = near && !tidyPlace(name).toLowerCase().includes(near.toLowerCase()) ? `${name}, ${near}` : name;
@@ -4834,21 +4834,14 @@ function refreshEmbed() {
 }
 
 // Look the typed place up IN THE BROWSER (the user's IP isn't throttled like the
-// server's) and use it as the SEARCH centre. Asked once per finished text; if it
-// fails, the server looks the place up itself.
+// server's; see places.js) and use it as the SEARCH centre. Asked once per
+// finished text; if it fails, the server looks the place up itself.
 const lookedUp = new Map();
 async function lookUpPlace(q) {
   try {
-    const near = nearMe(), box = near ? `&viewbox=${[near.lng - .5, near.lat + .5, near.lng + .5, near.lat - .5].map(v => (+v).toFixed(2))}` : '';
-    const r = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=json&limit=5&addressdetails=1&accept-language=en${box}`, { signal: AbortSignal.timeout(6000) });
-    if (!r.ok) return null;
-    return (await r.json()).map(x => {
-      const a = x.address || {}, name = x.name || String(x.display_name).split(',')[0], [s, n, w, e] = (x.boundingbox || []).map(Number);
-      const p = makePlace(name, a.city || a.town || a.village || a.county || a.state, [a.state], a.country, a.postcode, x.lat, x.lon);
-      p.wide = /^(country|state|region|province)$/.test(x.addresstype) && (n - s > 1 || e - w > 1.5); // Texas, not Singapore
-      p.small = !/^(country|state|region|province|administrative|county|city|town|municipality)$/.test(x.addresstype);
-      return p;
-    });
+    const places = (await findPlaces(q, { near: nearMe() })).map(({ name, address: a, lat, lng, wide, small }) =>
+      Object.assign(makePlace(name, a.city || a.town || a.village || a.county || a.state, [a.state], a.country, a.postcode, lat, lng), { wide, small }));
+    return places.filter((p, i) => places.findIndex(x => x.display + x.sub === p.display + p.sub) === i);
   } catch (_) { return null; }
 }
 async function geocodeTypedLocation() {

@@ -2,6 +2,7 @@
 // No API key, no bot detection, includes a built-in "no website" filter.
 
 const { isSocialOrDirectory, extractSocialHandle, cleanUrl } = require('./util');
+const { findPlaces } = require('../public/places');
 
 // Category → OSM tags / aliases now live in ./categories (shared with the
 // Google Maps + Places paths so all three agree on what a category means).
@@ -14,22 +15,8 @@ const OVERPASS_ENDPOINTS = [
 ];
 
 async function geocode(query) {
-  // accept-language=en gives consistent English place names (vital for building
-  // clean Serper queries from a geocoded area, e.g. a Saudi zip → "Al Rawdah").
-  const url = `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(query)}&format=json&limit=1&addressdetails=1&accept-language=en`;
-  const res = await fetch(url, { headers: { 'User-Agent': 'LeadHunter/2.0 (lead-discovery)', 'Accept-Language': 'en' }, signal: AbortSignal.timeout(8000) });
-  if (!res.ok) return null;
-  const data = await res.json();
-  if (!data.length) return null;
-  const [s, n, w, e] = (data[0].boundingbox || []).map(Number);
-  return {
-    // "Texas" or "Saudi Arabia": its middle is no place to search around.
-    wide: /^(country|state|region|province)$/.test(data[0].addresstype) && (n - s > 1 || e - w > 1.5),
-    lat: parseFloat(data[0].lat),
-    lng: parseFloat(data[0].lon),
-    display: data[0].display_name,
-    address: data[0].address || {},
-  };
+  const [p] = await findPlaces(query, { headers: { 'User-Agent': 'LeadHunter/2.0 (lead-discovery)' } }); // English names, whatever was typed
+  return p ? { wide: p.wide, lat: p.lat, lng: p.lng, display: p.full, address: p.address } : null;
 }
 
 // Robust geocode: Nominatim is spelling/format sensitive (e.g. "Ibn Khaldun,
