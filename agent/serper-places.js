@@ -194,6 +194,7 @@ async function* scanBusinesses({ category, city, neighborhood, zip, country, lat
   const inside = b => anywhere || !at || distance(b) <= keepKm;
   log(`🔍 Discovering "${category}" near ${areaText}${at && !anywhere ? ` (≤${Math.round(keepKm)}km)` : ''}...`);
 
+  const apart = isArabicMarket(country, areaText); // men and women have salons of their own there
   // The phone codes of the listings around, to tell a shop of the same name elsewhere apart.
   const local = localNumbers({ country, near: [neighborhood, resolvedArea, city].filter(Boolean).join(', ') });
 
@@ -229,7 +230,7 @@ async function* scanBusinesses({ category, city, neighborhood, zip, country, lat
       if (isChain(name, category)) { log(`⏭️  Chain/listing skipped: ${name}`); continue; }
       const gLabel = p.category || p.type || (Array.isArray(p.types) ? p.types[0] : '');
       const labels = [p.category, p.type, ...(Array.isArray(p.types) ? p.types : [])].filter(Boolean).join(', ');
-      if (isOffCategory(category, gLabel, name) || isOtherSalon(category, labels, name)) { log(`⏭️  Different type of business skipped: ${name} (${gLabel})`); continue; }
+      if (isOffCategory(category, gLabel, name) || isOtherSalon(category, labels, name, apart)) { log(`⏭️  Different type of business skipped: ${name} (${gLabel})`); continue; }
       if (isAreaEcho(name, areaEchoText)) { log(`⏭️  Map label skipped: ${name}`); continue; }
 
       // Small businesses often put an Instagram/TikTok/Linktree URL where the
@@ -344,7 +345,7 @@ async function* scanBusinesses({ category, city, neighborhood, zip, country, lat
       for (const b of list || []) {
         const key = (b.name || '').toLowerCase().trim(), core = normalizeForMatch(b.name);
         if (!key || seen.has(key) || (core && seenCores.has(core)) || (b.phone && seenPhones.has(tail(b.phone)))) continue;
-        if (isChain(b.name, category) || isAreaEcho(b.name, areaEchoText) || isOtherSalon(category, b.category || '', b.name)) continue;
+        if (isChain(b.name, category) || isAreaEcho(b.name, areaEchoText) || isOtherSalon(category, b.category || '', b.name, apart)) continue;
         seen.add(key); if (core) seenCores.add(core); if (b.phone) seenPhones.add(tail(b.phone));
         const site = cleanUrl(b.website); local.add(b.phone);
         const biz = {

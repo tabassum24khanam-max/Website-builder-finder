@@ -358,10 +358,11 @@ function labelCategory(label) {
 // Someone who typed "hair salon" may mean either, so nothing is dropped for them.
 const FOR_MEN = /barber|\bgents?\b|gentlem[ae]n|\bm[ae]n'?s?\b|حلاق|رجال/i;
 const FOR_WOMEN = /beaut|nail|\bspa\b|\blash|\bbrow|make-?up|\bwax|ladies|\bwom[ae]n|تجميل|نسائ|سيدات|أظافر|اظافر/i;
-function isOtherSalon(searchedCategory, labels, name) {
+// `apart`: a market where men and women have salons of their own. Elsewhere one salon often does both.
+function isOtherSalon(searchedCategory, labels, name, apart = true) {
   const key = resolveCategoryKey(searchedCategory);
   if (key === 'Barbershops' && /barber/i.test(searchedCategory)) return FOR_WOMEN.test(labels) && !FOR_MEN.test(`${labels} ${name}`);
-  if (key === 'Salons') return /barber/i.test(labels) && !FOR_WOMEN.test(`${labels} ${name}`);
+  if (key === 'Salons') return /barber/i.test(labels) && !FOR_WOMEN.test(`${labels} ${name}`) && (apart || (/barber/i.test(labels.split(',')[0]) && !/\bsalon\b/i.test(name)));
   return false;
 }
 

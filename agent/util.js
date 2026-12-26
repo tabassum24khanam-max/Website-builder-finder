@@ -227,7 +227,7 @@ const NOT_OWN_SITE = [
   // delivery, menus, ordering, table and appointment booking
   'zomato. opentable. grubhub. doordash. ubereats. deliveroo. talabat. hungerstation. jahez. chefz. thechefz. toyou. mrsool. swiggy. district.in noon.com amazon. careem. keeta. order.online toasttab.com chownow.com slicelife.com menufy.com beyondmenu.com seamless.com postmates.com allmenus.com zmenu.com singleplatform.com menupages. gloriafood.com flipdish. chatfood.io foodbit.io taker.io foodics. finedinemenu. easymenu. yallaqrcodes. omegasoftware. the-fork. thefork. resy.com sevenrooms.com booking.com agoda. expedia. hotels.com square.site glossgenius.com booksy. fresha. treatwell. vagaro.com setmore.com calendly.com styleseat.com zocdoc.com vezeeta.com booker.com mytime.com mysalononline.com order.sa',
   // directories and guides
-  'tripadvisor. yelp. foursquare. trustpilot. wikipedia.org wikiwand. wikidata. justdial. sulekha. wafyapp. mexil. wheree. near-place. top10place. places-world. goto-where. mahally. mat3am. ksarestaurant. eyeofriyadh. cafesriyadh. saudicoffeecrafters. wanderboat. wanderlog. welcomesaudi. safarway. timeoutriyadh. whatsonsaudiarabia. qavashop. daymarkcoffeeguide. houseofsaud. restaurantji. maroof.sa sites.google.com houzz. angi.com homeadvisor. bbb.org thumbtack. buildzoom. porch.com nextdoor. yellowpages. manta.com directoryksa. saudiayp. leadstal. gludo. protenders. opensooq. mourjan. haraj.com yango.com business.site hub.biz',
+  'tripadvisor. yelp. foursquare. trustpilot. wikipedia.org wikiwand. wikidata. justdial. sulekha. wafyapp. mexil. wheree. near-place. top10place. places-world. goto-where. mahally. mat3am. ksarestaurant. eyeofriyadh. cafesriyadh. saudicoffeecrafters. wanderboat. wanderlog. welcomesaudi. safarway. timeoutriyadh. whatsonsaudiarabia. qavashop. daymarkcoffeeguide. houseofsaud. restaurantji. maroof.sa sites.google.com houzz. angi.com homeadvisor. bbb.org thumbtack. buildzoom. porch.com nextdoor. yellowpages. manta.com directoryksa. saudiayp. leadstal. gludo. protenders. opensooq. mourjan. haraj.com yango.com business.site negocio.site localo.site hub.biz',
 ].join(' ').split(' ').map(n => n.replace(/\./g, '\\.') + (n.endsWith('.') ? '' : '(?![\\w-])')); // "yelp." is any yelp.…, "x.com" only that
 const SOCIAL_OR_DIRECTORY = new RegExp('^(?:https?:)?(?://)?(?:[^/?#]*[.@])?(?:' + NOT_OWN_SITE.join('|')
   + '|google\\.[a-z.]+/maps|restaurants?-(?:world|guide)\\.|menu-[a-z-]+\\.|restaurant-?guru\\.)', 'i');
@@ -254,8 +254,11 @@ function arabicNameTokens(name) {
     .filter(w => w.length >= 2 && !AR_GENERIC.has(w));
 }
 
+// "7ribs.redro.menu": a page on a menu service. "7ribs.menu" would be their own.
+const MENU_SERVICE = /^(?:https?:)?(?:\/\/)?(?!www\.)[^./?#]+\.[^./?#]+\.menu(?=[/?#:]|$)/i;
 function isSocialOrDirectory(url) {
-  return SOCIAL_OR_DIRECTORY.test(String(url || '').trim().slice(0, 400));
+  const u = String(url || '').trim().slice(0, 400);
+  return SOCIAL_OR_DIRECTORY.test(u) || MENU_SERVICE.test(u);
 }
 
 // A business's own Google Maps listing / knowledge graph sometimes has

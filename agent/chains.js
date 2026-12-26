@@ -43,7 +43,7 @@ const GLOBAL_AR = [
 
 const BY_CATEGORY = [
   { categories: ["Contracting Companies", "Engineering Contracting", "Architecture Firms", "Interior Design"], names: [
-    'saudi binladin', 'binladin group', 'bin laden group', 'مجموعة بن لادن', 'nesma & partners', 'nesma and partners',
+    'arriyadh new mobility', 'saudi binladin', 'binladin group', 'bin laden group', 'مجموعة بن لادن', 'nesma & partners', 'nesma and partners',
     'el seif engineering', 'al-seif engineering', 'almabani general contractors', 'al mabani general contractors', 'المباني مقاولون عامون',
     'albawani', 'al bawani', 'al-bawani', 'albawani company', 'shibh al jazira', 'sajco', 'kabbani construction',
     'al muhaidib', 'saudi oger', 'سعودي أوجيه', 'al yamama company', 'al ayuni', 'al-ayuni', 'العيوني للاستثمار والمقاولات',
