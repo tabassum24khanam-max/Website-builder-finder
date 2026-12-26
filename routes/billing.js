@@ -120,7 +120,16 @@ router.post('/cancel', requireAuth, async (req, res) => {
 //  • PAYMENT.SALE.COMPLETED/REVERSED → resource.billing_agreement_id
 //  • PAYMENT.SALE.REFUNDED → resource is the REFUND (no agreement id), so look the
 //    original sale up at PayPal to get it.
+//  • PAYMENT.CAPTURE.REFUNDED/REVERSED → the same news under PayPal's newer name. The
+//    payment is in the "up" link, and its id is also the id of the sale.
 async function eventSubscriptionId(type, resource) {
+  if (type.startsWith('PAYMENT.CAPTURE.')) {
+    const up = (resource.links || []).map(l => /\/captures\/([^/?]+)$/.exec(l.href || '')).find(Boolean);
+    const paymentId = up ? up[1] : resource.id;
+    if (!paymentId) return null;
+    try { return (await paypal.getSale(paymentId)).billing_agreement_id || null; }
+    catch (e) { if (e.status === 404) return null; throw e; } // not a subscription payment
+  }
   if (!type.startsWith('PAYMENT.SALE.')) return resource.id;
   if (resource.billing_agreement_id) return resource.billing_agreement_id;
   if (type === 'PAYMENT.SALE.REFUNDED' && resource.sale_id) {
@@ -140,10 +149,13 @@ const HEARD = {
   'PAYMENT.SALE.COMPLETED': 'payment received',
   'PAYMENT.SALE.REFUNDED': 'payment refunded',
   'PAYMENT.SALE.REVERSED': 'payment taken back by the bank or PayPal',
+  'PAYMENT.CAPTURE.REFUNDED': 'payment refunded',
+  'PAYMENT.CAPTURE.REVERSED': 'payment taken back by the bank or PayPal',
 };
 function noteFromPaypal(userId, type, { amount } = {}) {
   if (!HEARD[type]) return;
-  const sum = amount && amount.total ? `: ${String(amount.total).replace('-', '')} ${amount.currency || ''}` : ''; // a refund comes as -9.00
+  const total = amount && (amount.total || amount.value);
+  const sum = total ? `: ${String(total).replace('-', '')} ${amount.currency || amount.currency_code || ''}` : ''; // a refund comes as -9.00
   try { logAdminAction('paypal', q.getUserById.get(userId), HEARD[type] + sum); } catch (_) {}
 }
 
@@ -209,6 +221,8 @@ router.post('/webhook', async (req, res) => {
         break;
       case 'PAYMENT.SALE.REFUNDED':
       case 'PAYMENT.SALE.REVERSED':
+      case 'PAYMENT.CAPTURE.REFUNDED':
+      case 'PAYMENT.CAPTURE.REVERSED':
         // Money went back to the customer (refund or chargeback): access ends
         // now and the subscription must stop billing them again.
         try { await paypal.cancelSubscription(subscriptionId, 'Payment refunded/reversed'); } catch (_) {}

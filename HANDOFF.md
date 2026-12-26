@@ -484,7 +484,8 @@ The app is now mainly the owner's own tool, run by Claude through a custom conne
 
 - **Seen working on the live site:** a visitor's real search (three businesses in five seconds), Excel and PDF, the data after an update, limits per visitor, and PayPal's test checkout for both plans up to its login page.
 - **Tested as a new customer in normal Chrome (25 December 2026):** place suggestions, map, live search, reload, sign-up keeping the guest's businesses, log out and in, plans, help message. All worked. What was confusing on screen is fixed, see "Screen rules" below.
-- **Not tried yet:** paying and refunding with a sandbox buyer, emails (no `BREVO_API_KEY` yet), a real WhatsApp message to a business.
+- **Payment test passed (26 December 2026, sandbox):** a fake buyer paid for Starter, the plan started, PayPal's notices arrived, the refund and the end of the plan worked. Only PayPal's own "payment refunded" notice was missing. Likely reason: the v2 refund call is reported as `PAYMENT.CAPTURE.REFUNDED`, which the app did not know. It now handles both names. The sandbox webhook registered at PayPal still asks for the old names only; the setup button (run once for Live) registers all of them.
+- **Not tried yet:** emails (no `BREVO_API_KEY` yet), a real WhatsApp message to a business.
 
 - **Who is who on the internet:** `clientIp()` in `lib/rate-limit.js` trusts `X-Real-IP` only on Railway, where the edge sets it. Never read `X-Forwarded-For` for a limit: a visitor can write anything in it.
 - **Searches:** free accounts run 1 at a time, paid 2, everyone together `MAX_RUNNING_SEARCHES`. A search that finds nothing, or fails because a source is down, is not counted. A search still running when the app restarts is given back.

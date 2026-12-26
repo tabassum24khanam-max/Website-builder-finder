@@ -169,6 +169,7 @@ async function createProductAndPlans() {
 const WEBHOOK_EVENTS = [
   'BILLING.SUBSCRIPTION.ACTIVATED', 'BILLING.SUBSCRIPTION.CANCELLED', 'BILLING.SUBSCRIPTION.EXPIRED', 'BILLING.SUBSCRIPTION.SUSPENDED',
   'PAYMENT.SALE.COMPLETED', 'PAYMENT.SALE.REFUNDED', 'PAYMENT.SALE.REVERSED',
+  'PAYMENT.CAPTURE.REFUNDED', 'PAYMENT.CAPTURE.REVERSED', // the same news when the refund was made with the v2 call
 ];
 async function createWebhook(url) {
   const event_types = WEBHOOK_EVENTS.map(name => ({ name }));
