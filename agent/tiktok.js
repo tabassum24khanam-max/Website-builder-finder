@@ -19,23 +19,23 @@ async function findTikTok({ name, city, country, hint }, log) {
     `${cleanSearchName(name) || name} ${city || ''} tiktok account`.replace(/\s+/g, ' ').trim(),
   ];
   for (const q of queries) {
-    const hit = await findTikTokOnce(q, name, country, apiKey, log).catch(() => null);
+    const hit = await findTikTokOnce(q, name, country, apiKey, log, loc).catch(() => null);
     if (hit) return hit;
   }
   return { handle: null, url: null };
 }
 
-async function findTikTokOnce(q, name, country, apiKey, log) {
+async function findTikTokOnce(q, name, country, apiKey, log, area) {
   const data = await serper('/search', {
     q, gl: getCountryCode(country), hl: 'en', num: 10,
   }, apiKey, 9000).catch(() => null);
   if (!data) return null;
-  return tiktokFromResults(data.organic || [], name, log);
+  return tiktokFromResults(data.organic || [], name, log, area);
 }
 
 // Picks THIS business's TikTok handle out of already-fetched search results
 // (no request). Used directly by Efficient mode on the single lookup it makes.
-function tiktokFromResults(organic, name, log) {
+function tiktokFromResults(organic, name, log, area = '') {
   for (const r of (organic || [])) {
     const snippet = `${r.title || ''} ${r.snippet || ''}`;
     const um = (r.link || '').match(/tiktok\.com\/@([A-Za-z0-9._]{2,30})/i);
@@ -45,7 +45,7 @@ function tiktokFromResults(organic, name, log) {
     // STRICT: the HANDLE itself must match the business name. (Snippet matching is
     // unsafe on TikTok — a reviewer's video about the cafe mentions its name but
     // the handle is the reviewer's, e.g. @quicktourguy for "Seven Beans".)
-    if (!verifyHandle(handle, name)) continue;
+    if (!verifyHandle(handle, name, area)) continue;
     if (log) log(`🎵 TikTok: @${handle}`);
     return { handle, url: `https://www.tiktok.com/@${handle}` };
   }

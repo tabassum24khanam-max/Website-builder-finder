@@ -184,7 +184,8 @@ agent/                    The actual lead-finding machine
   open-places.js          Free business map (Overture). open-places-reader.js is
                            the program of its own that reads it
   free-check.js           What can be learned about a business without paying
-  own-site.js             Finds and checks a business's own website, free
+  own-site.js             Finds a business's own website and reads the page
+                           before it counts, free
   identity.js             Is this web page about THIS business?
   memory.js / meter.js    Remembered answers / cost, stop and style of a search
   serper-pool.js          Rotates across multiple Serper API keys, tracks
@@ -538,6 +539,8 @@ Serper is the only real cost: about $1 per 1,000 credits, a map view is 3 credit
 4. **One look-up per business** (`enrichBusiness`). Thorough adds one for Instagram and TikTok (`secondLook`), and one for a missing direct number (`agent/phone-agent.js`, which first reads the pages already found, for free).
 5. **AI only in AI searches.** One business per request on purpose: with several in one request the AI could give one business the phone number of another, and it would save almost nothing, because the fixed rules at the start of each request are nearly free after the first time.
 
+- **Whose website is it?** (`siteAmong` in `agent/own-site.js`) Google also shows the shop next door. A website from the results only counts when its address or title carries the business's own words ("nail", "salon" and "studio" are everybody's) and its page was read and fits the town and the kind of business. Less than that is a ⚠️ on the lead, never a reason to drop it. A website the AI names is read too. Measured on 267 real businesses: a stranger's website was accepted 29 times before, never now, and more of the real ones are recognised or flagged (172 instead of 154), mostly for names written only in Arabic. Businesses remembered with a website from before this rule (no `v: 2` in `business_cache`) are checked again once.
+- **Whose Instagram is it?** (`handleFits` in `agent/identity.js`, behind `verifyHandle`) The account name must carry the business's own words. The town and the trade prove nothing: "Hoboken Barbershop" used to get `@soulcurryhoboken`. An account that names a different trade is refused ("Rose Salon" is not `@rosecafe`). Trade words stand in `TRADES`, one line per trade. Measured on the 942 accounts the free map knows in four towns, plus 80,000 random wrong pairs: a stranger's account passed 170 times before and 6 times now (those are the same brand), and in Riyadh 456 of 593 real ones are recognised instead of 399.
 - **What is not an own website** (Instagram, delivery apps, menu and booking pages, directories) is one list: `NOT_OWN_SITE` in `agent/util.js`. Names are matched from the start of a host part, because "x.com" is also the end of medex.com.
 - **Businesses without phone or social page** wait until the end: the same look-up rarely makes a lead of them.
 - **No search can run away:** from about twice the normal cost on, a search goes on with quick checks only (`ceiling` in `agent/meter.js`).

@@ -7,6 +7,7 @@ const https = require('https');
 const http = require('http');
 const net = require('net');
 const dns = require('dns');
+const { handleFits } = require('./identity');
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
@@ -222,14 +223,14 @@ const NOT_OWN_SITE = [
   // maps and short links
   'maps.google goo.gl maps.app g.page g.co share.google maps.apple.com waze.com 2gis. bit.ly tinyurl. cutt.ly rb.gy shorturl.at qrco.de me-qr.com scan.page',
   // link lists
-  'linktr.ee linkin.bio beacons.ai taplink. bio.link lnk.bio solo.to msha.ke heylink.me campsite.bio allmylinks.com linkpop.com bento.me flow.page',
+  'linktr.ee linkin.bio beacons.ai taplink. bio.link lnk.bio solo.to msha.ke heylink.me campsite.bio allmylinks.com linkpop.com bento.me flow.page smart.link popl.co apps.apple.com play.google.com',
   // delivery, menus, ordering, table and appointment booking
-  'zomato. opentable. grubhub. doordash. ubereats. deliveroo. talabat. hungerstation. jahez. chefz. thechefz. toyou. mrsool. swiggy. district.in noon.com amazon. careem. keeta. order.online toasttab.com chownow.com slicelife.com menufy.com beyondmenu.com seamless.com postmates.com allmenus.com zmenu.com singleplatform.com menupages. gloriafood.com flipdish. chatfood.io foodbit.io taker.io foodics. finedinemenu. easymenu. yallaqrcodes. omegasoftware. the-fork. thefork. resy.com sevenrooms.com booking.com agoda. expedia. hotels.com square.site glossgenius.com booksy. fresha. treatwell. vagaro.com setmore.com calendly.com styleseat.com zocdoc.com vezeeta.com',
+  'zomato. opentable. grubhub. doordash. ubereats. deliveroo. talabat. hungerstation. jahez. chefz. thechefz. toyou. mrsool. swiggy. district.in noon.com amazon. careem. keeta. order.online toasttab.com chownow.com slicelife.com menufy.com beyondmenu.com seamless.com postmates.com allmenus.com zmenu.com singleplatform.com menupages. gloriafood.com flipdish. chatfood.io foodbit.io taker.io foodics. finedinemenu. easymenu. yallaqrcodes. omegasoftware. the-fork. thefork. resy.com sevenrooms.com booking.com agoda. expedia. hotels.com square.site glossgenius.com booksy. fresha. treatwell. vagaro.com setmore.com calendly.com styleseat.com zocdoc.com vezeeta.com booker.com mytime.com mysalononline.com order.sa',
   // directories and guides
   'tripadvisor. yelp. foursquare. trustpilot. wikipedia.org wikiwand. wikidata. justdial. sulekha. wafyapp. mexil. wheree. near-place. top10place. places-world. goto-where. mahally. mat3am. ksarestaurant. eyeofriyadh. cafesriyadh. saudicoffeecrafters. wanderboat. wanderlog. welcomesaudi. safarway. timeoutriyadh. whatsonsaudiarabia. qavashop. daymarkcoffeeguide. houseofsaud. restaurantji. maroof.sa sites.google.com houzz. angi.com homeadvisor. bbb.org thumbtack. buildzoom. porch.com nextdoor. yellowpages. manta.com directoryksa. saudiayp. leadstal. gludo. protenders. opensooq. mourjan. haraj.com yango.com business.site hub.biz',
 ].join(' ').split(' ').map(n => n.replace(/\./g, '\\.') + (n.endsWith('.') ? '' : '(?![\\w-])')); // "yelp." is any yelp.…, "x.com" only that
 const SOCIAL_OR_DIRECTORY = new RegExp('^(?:https?:)?(?://)?(?:[^/?#]*[.@])?(?:' + NOT_OWN_SITE.join('|')
-  + '|google\\.[a-z.]+/maps|restaurants?-(?:world|guide)\\.|menu-[a-z]+\\.|restaurant-?guru\\.)', 'i');
+  + '|google\\.[a-z.]+/maps|restaurants?-(?:world|guide)\\.|menu-[a-z-]+\\.|restaurant-?guru\\.)', 'i');
 
 // A Maps "website" that is really a WhatsApp chat link carries the business's
 // own number (first-party) — keep it instead of throwing it away.
@@ -519,28 +520,17 @@ function isInfluencerHandle(handle) { return INFLUENCER.test(handle || ''); }
 
 // Strict: the handle must share a meaningful chunk with the business name.
 // Better an empty Instagram than a wrong one (a wrong handle is worse than none).
-function verifyHandle(handle, businessName) {
-  if (!handle) return false;
+// `area`: the searched place. "@soulcurryhoboken" is not "Hoboken Florist".
+function verifyHandle(handle, businessName, area = '') {
+  if (!handle || !businessName) return false;
   const low = handle.toLowerCase();
   if (RESERVED_HANDLES.has(low)) return false;
-  if (isInfluencerHandle(low)) return false;
+  if (isInfluencerHandle(low) && !isInfluencerHandle(String(businessName).toLowerCase().replace(/[^a-z]+/g, ''))) return false; // "Yummy Foods" is a shop
 
-  const n = normalizeForMatch(businessName);
-  const h = low.replace(/[._]/g, '');
-  // No verifiable Latin core (too short, or a non-Latin/Arabic-only name) — we
-  // cannot confirm the handle by name, so reject. A wrong handle (the @drcafeksa
-  // / @jadeel.sa case) is worse than none; callers can match non-Latin names by a
-  // distinctive name token appearing in the result snippet instead.
-  if (!n || n.length < 4) return false;
-
-  // A probe that is itself a generic word proves nothing — "Coffeed" must not
-  // match @coffeecloudnyc just because both start with "coffee".
-  const GENERIC_PROBE = new Set(['coffee', 'coffe', 'cafeca', 'cafes', 'cafee', 'sweets', 'bakery', 'grill', 'pizza', 'burger', 'kitchen', 'lounge', 'resta', 'restau']);
-  const probeOf = s => (s.length <= 8 ? s : s.slice(0, 6)); // short cores must match in full
-  const np = probeOf(n), hp = probeOf(h);
-  if (!GENERIC_PROBE.has(np) && h.includes(np)) return true;           // handle contains name core
-  if (!GENERIC_PROBE.has(hp) && n.includes(hp)) return true;           // name contains handle core
-  return false;
+  // An Arabic-only name cannot be compared with a handle, so it never fits; callers
+  // then look for the name in the text of the result instead. A wrong handle
+  // (@drcafeksa, @jadeel.sa) is worse than none.
+  return handleFits(handle, businessName, area);
 }
 
 // Optional OpenAI token accounting (a no-op unless COST_TRACK is set). Lets a

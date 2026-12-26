@@ -15,8 +15,8 @@ const { findBusinessesOSM } = require('./osm');
 const { findInstagram } = require('./instagram');
 const { findPhone } = require('./phone-agent');
 const { aiEnrich } = require('./ai-enrich');
-const { findOwnSite, queue } = require('./own-site');
-const { freeCheck, siteOfHandle } = require('./free-check');
+const { siteAmong, listedSite, queue } = require('./own-site');
+const { freeCheck, siteOfHandle, whereIs } = require('./free-check');
 const { aiCheckBusiness } = require('./ai-extract');
 const { isNameless } = require('./identity');
 const memory = require('./memory');
@@ -148,7 +148,7 @@ async function runSearchInner(searchConfig, broadcast, ctx) {
           forget(biz, r.chain ? 'part of a chain' : `already has a website (${r.website})`, !r.chain);
         } else if (r) {
           if (r.website) biz.website = r.website;
-          biz.possibleWebsite = r.possible; biz.spare = r.phone; biz.triedHandle = r.handle;
+          biz.possibleWebsite = r.possible; biz.spare = r.phone; biz.triedHandle = r.handle; biz.latin = r.latin;
           if (r.instagram && !biz.instagramHint) biz.instagramHint = { handle: r.instagram, url: `https://www.instagram.com/${r.instagram}/` };
           if (r.tiktok && !biz.tiktokHint) biz.tiktokHint = r.tiktok;
           sort();
@@ -363,6 +363,7 @@ async function processBusiness(biz, { location, neighborhood, country, no_websit
   let fromCache = false;
   let learned = false;                       // did we actually look this business up (so it is worth caching)?
   const cc = getCountryCode(country);
+  const where = whereIs(biz, { location, neighborhood, country });
   const last9 = p => String(p || '').replace(/\D/g, '').slice(-9);
   const listed = biz.extra ? '' : last9(biz.phone); // the number on its own Google listing, before any other page is read
   const hasSite = () => ({ skip: true, reason: `already has a website (${biz.website})` });
@@ -371,7 +372,7 @@ async function processBusiness(biz, { location, neighborhood, country, no_websit
     putBusinessCache(biz.name, location, country, {
       website: biz.website || null, phone: biz.phone || null,
       ig: ig.handle ? { handle: ig.handle, url: ig.url, followers: ig.followers, bio: ig.bio } : null,
-      tiktok: tiktok.handle || null, possibleWebsite, email: ig.emailFromBio || null,
+      tiktok: tiktok.handle || null, possibleWebsite, email: ig.emailFromBio || null, v: 2,
     });
   };
 
@@ -385,7 +386,12 @@ async function processBusiness(biz, { location, neighborhood, country, no_websit
   // 0b — Efficient mode reuses what we learned in the last 30 days (0 credits).
   // Not with AI: it needs the search results themselves (they are remembered too, so still 0 credits).
   if (efficient && !aiMode) {
-    const c = getBusinessCache(biz.name, location, country);
+    let c = getBusinessCache(biz.name, location, country);
+    // Saved before websites were really read (v2)? Then it may be the website of the shop next door.
+    if (c && c.website && !(c.v >= 2)) {
+      const again = await withTimeout(siteAmong(biz, [{ title: biz.name, link: c.website }], where), 15000, {});
+      if (!again.confirmed) c = null;
+    }
     if (c) {
       fromCache = true; meter.addCacheHit();
       log('♻️ Reused recent lookup (0 credits)');
@@ -413,11 +419,11 @@ async function processBusiness(biz, { location, neighborhood, country, no_websit
   // From a free map, and Google has never heard of it: closed, most likely.
   if (biz.extra && biz.onGoogle === false) return { skip: true, reason: 'nothing on Google about it, it may be closed' };
 
-  // 1b — an own website Google Maps doesn't show (e.g. found through the
-  // business's email address on a directory). Free HTTP checks, no credits.
+  // 1b — an own website Google Maps doesn't show (a result with their name in the address,
+  // or their e-mail address on a directory). Its page is read first. No credits.
   const ownSite = async (results) => {
     if (biz.website || !results.length) return;
-    const own = await withTimeout(findOwnSite(biz.name, results, log), 20000, { confirmed: null, possible: null });
+    const own = await withTimeout(siteAmong(biz, results, where, log), 20000, { confirmed: null, possible: null });
     if (own.confirmed) biz.website = own.confirmed;
     else possibleWebsite = own.possible || possibleWebsite;
   };
@@ -426,7 +432,7 @@ async function processBusiness(biz, { location, neighborhood, country, no_websit
   if (no_website_only && biz.website) { saveCache(); return hasSite(); }
 
   // 1c — Thorough: a second look-up for the Instagram, the TikTok and whatever else is missing.
-  if (!biz.tiktokHint) biz.tiktokHint = (tiktokFromResults(biz._results || [], biz.name, log) || {}).handle || null;
+  if (!biz.tiktokHint) biz.tiktokHint = (tiktokFromResults(biz._results || [], biz.name, log, where.area) || {}).handle || null;
   if (!tight() && !biz.notLooked && (!biz.instagramHint || !biz.tiktokHint)) {
     const before = (biz._results || []).length;
     await withTimeout(secondLook(biz, location, country, log), 25000, biz);
@@ -466,7 +472,12 @@ async function processBusiness(biz, { location, neighborhood, country, no_websit
     if (shouldStop()) return null;
     if (x) {
       if (x.big) { log('🤖 A big brand, not a small business'); return { skip: true, reason: 'the AI says it is a big brand or chain' }; }
-      if (x.website && !biz.website) { biz.website = x.website; if (no_website_only) { saveCache(); return hasSite(); } }
+      if (x.website && !biz.website) { // it only saw a line of text: the page is read before the business is dropped
+        const theirs = await withTimeout(listedSite(x.website, biz, where), 15000, 'maybe');
+        if (shouldStop()) return null;
+        if (theirs === 'no') possibleWebsite = x.website; // it speaks of somebody else, or does not open
+        else { biz.website = x.website; if (no_website_only) { saveCache(); return hasSite(); } }
+      }
       if (biz.phone && !x.phoneOk && last9(biz.phone) !== listed) { log(`🤖 ${biz.phone} belongs to somebody else`); biz.phone = null; biz.phoneOnGoogle = false; ig.phoneFromBio = null; }
       if (x.phone && (!biz.phone || (isTollFreeNumber(biz.phone, cc) && !isTollFreeNumber(x.phone, cc)))) { biz.phone = x.phone; log(`📞 ${x.phone}`); }
       if (ig.handle && !x.instagramOk) { log(`🤖 @${ig.handle} is somebody else`); ig = { ...ig, handle: null, url: null, followers: null, posts: null, bio: null, phoneFromBio: null, emailFromBio: null }; }
@@ -493,7 +504,7 @@ async function processBusiness(biz, { location, neighborhood, country, no_websit
       const r = await withTimeout(aiEnrich({ ...known, instagramHandle: ig.handle }, log), 45000, null);
       if (r) {
         found = r.phone;
-        if (r.website && !biz.website) biz.website = r.website;
+        if (r.website) await ownSite([{ title: biz.name, link: r.website }]);
         if (r.instagram && !ig.handle) { ig.handle = r.instagram; ig.url = `https://www.instagram.com/${r.instagram}/`; log(`📸 @${ig.handle}`); }
         if (r.tiktok && !tiktok.handle) { tiktok = { handle: r.tiktok, url: `https://www.tiktok.com/@${r.tiktok}` }; log(`🎵 @${r.tiktok}`); }
       }
@@ -530,7 +541,7 @@ async function processBusiness(biz, { location, neighborhood, country, no_websit
     await withTimeout(enrichBusiness(probe, location, country, () => {}, { fresh: true }), 20000, probe);
     let site = probe.enrichFailed ? null : probe.website;
     if (!site && !probe.enrichFailed && (probe._results || []).length) {
-      const own = await withTimeout(findOwnSite(biz.name, probe._results, () => {}), 15000, { confirmed: null });
+      const own = await withTimeout(siteAmong(biz, probe._results, where), 15000, { confirmed: null });
       site = own.confirmed || null;
     }
     if (site) {

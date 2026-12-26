@@ -36,10 +36,10 @@ async function remembered(key, look) {
   return sure || unsure;
 }
 
-// → { website, possible, chain, phone, instagram, tiktok, handle }
+// → { website, possible, chain, phone, instagram, tiktok, handle, latin }
 async function freeCheck(biz, place) {
   const { country } = place, where = whereIs(biz, place);
-  const out = { website: null, possible: null, chain: false, phone: null, instagram: null, tiktok: null, handle: null };
+  const out = { website: null, possible: null, chain: false, phone: null, instagram: null, tiktok: null, handle: null, latin: null };
 
   const known = await openPlaces.match(biz, { country, area: `${where.near} ${country || ''}` });
   if (known) {
@@ -49,10 +49,11 @@ async function freeCheck(biz, place) {
   if (biz.website) return out; // nothing left to look for
 
   // "افندار" says nothing about a web address. The map often has the Latin spelling too ("Avindar lounge").
-  const name = known && known.latin && latin(biz.name) < 3 ? `${biz.name} ${known.latin}` : biz.name;
+  if (known && known.latin && latin(biz.name) < 3) out.latin = known.latin;
+  const name = out.latin ? `${biz.name} ${out.latin}` : biz.name;
   const handle = out.handle = (biz.instagramHint ? biz.instagramHint.handle : known && known.instagram) || null;
   const them = { ...biz, name, handle };
-  const found = await withTimeout(remembered(['site2', name, ...spotOf(biz, where.near), biz.phone, handle, known && known.website, country], async () => {
+  const found = await withTimeout(remembered(['site3', name, ...spotOf(biz, where.near), biz.phone, handle, known && known.website, country], async () => {
     const site = known && known.website ? await listedSite(known.website, them, where) : 'no';
     if (site === 'yes') return { website: known.website };
     const g = await guessSite(them, where);
@@ -73,4 +74,4 @@ async function siteOfHandle(biz, handle, place) {
   }), 14000, {});
 }
 
-module.exports = { freeCheck, siteOfHandle, townOf };
+module.exports = { freeCheck, siteOfHandle, whereIs, townOf };

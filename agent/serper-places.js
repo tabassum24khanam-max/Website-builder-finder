@@ -15,10 +15,11 @@
 const {
   serper, withTimeout, haversineKm, normalizeForMatch, cleanUrl, isSocialOrDirectory, extractSocialHandle, tldCountryConflict,
   bestPhone, pickPhone, isTollFreeNumber, normalizePhone, parseFollowers, parsePosts, verifyHandle, getCountryCode, cleanSearchName,
-  whatsappPhoneFromUrl, arabicNameTokens, toNational,
+  whatsappPhoneFromUrl, toNational,
 } = require('./util');
 const { geocodeBest } = require('./osm');
 const { isAbout } = require('./identity');
+const { nameInHost } = require('./own-site');
 const { instagramFromResults } = require('./instagram');
 const { tiktokFromResults } = require('./tiktok');
 const { isOffCategory, isOtherSalon, searchPhrases, mapsTerm, categoryInfo, isArabicMarket } = require('./categories');
@@ -384,33 +385,15 @@ async function findBusinessesSerper(opts) {
   return out.sort((a, b) => a.dist - b.dist).slice(0, cap);
 }
 
-// Arabic-only names have no Latin letters to compare with a domain, so their
-// real website could never be recognised and they turned into false "no
-// website" leads. Accept a result as THEIR site when its title contains every
-// distinctive word of the name (legal/generic words like مؤسسة، للمقاولات
-// removed) and the link is a site's home page — not a directory/social page,
-// and not a deep article on someone else's site.
-function arabicTitleMatch(name, title, link) {
-  const tokens = arabicNameTokens(name);
-  if (!tokens.length || !title) return false;
-  const t = String(title).replace(/[ًٌٍَُِّْـ]/g, '');
-  if (!tokens.every(w => t.includes(w))) return false;
-  try {
-    const u = new URL(link);
-    const depth = u.pathname.split('/').filter(Boolean).length;
-    return depth <= 1 && !isSocialOrDirectory(link);
-  } catch { return false; }
-}
-
 // Phone numbers in search results, only from pages about this business. Never a
 // call-centre line: on a page we do not know, that is somebody else's company.
-function phonesAbout(business, organic, areaText, cc) {
-  const out = [], nameCore = normalizeForMatch(business.name);
+function phonesAbout(business, organic, areaText, cc, country) {
+  const out = [];
   for (const r of organic || []) {
     const text = `${r.title || ''} ${r.snippet || ''}`, raw = bestPhone(text);
     if (!raw || isTollFreeNumber(raw, cc) || !isAbout(business.name, text, areaText)) continue;
-    let host = ''; try { host = new URL(r.link).hostname.replace(/[^a-z0-9]/gi, '').toLowerCase(); } catch {}
-    const ownSite = nameCore.length >= 4 && host.includes(nameCore.slice(0, 6));
+    let host = ''; try { host = new URL(r.link).hostname; } catch {}
+    const ownSite = nameInHost(host, business, { area: areaText, country }) === 'all';
     out.push({ raw, weight: ownSite ? 3 : isAbout(business.name, r.title, areaText) ? 2 : 1 });
   }
   return out;
@@ -421,6 +404,9 @@ function boxIsAbout(business, kg, areaText) {
   if (!t || !((ar(t) && ar(n)) || (la(t) && la(n)))) return true;
   return isAbout(n, `${t} ${areaText}`, areaText) || isAbout(t, `${n} ${areaText}`, areaText);
 }
+
+// A box about somebody else, most likely: its website is only one more page to check.
+const boxAsResult = kg => ({ title: kg.title, snippet: [kg.type, kg.address, kg.description].filter(Boolean).join(' '), link: kg.website });
 
 // What a remembered look-up is filed under: the business, not the words of the request.
 const aboutKey = (kind, b) => (b.cid ? `${kind}|${b.cid}` : typeof b.lat === 'number' && typeof b.lng === 'number' ? `${kind}|${b.name.toLowerCase()}|${b.lat.toFixed(3)}|${b.lng.toFixed(3)}` : null);
@@ -465,24 +451,24 @@ async function enrichBusiness(business, location, country, log, opts = {}) {
       if (social?.platform === 'instagram') business.instagramHint = { handle: social.handle, url: `https://www.instagram.com/${social.handle}/` };
       else if (social?.platform === 'tiktok' && !business.tiktokHint) business.tiktokHint = social.handle;
     }
-  } else if (!business.website && kg.website) {
+  } else if (!business.website && kg.website && kgOurs) {
     business.website = cleanUrl(kg.website);
   }
   if (kgOurs && !business.address && kg.address) business.address = kg.address;
   // Is anything on Google about them at all? (A place from a free map may have closed long ago.)
   if ((data.organic || []).length) business.onGoogle = !!(kg.title && kgOurs) || data.organic.some(r => isAbout(business.name, `${r.title || ''} ${r.snippet || ''}`, areaText));
 
-  const nameCore = normalizeForMatch(business.name);
   const organic = data.organic || [];
-  // Kept for own-website detection (an email like info@company.com in a directory snippet).
+  // Kept: siteAmong (own-site.js) looks for their website in these, and the AI reads them.
   business._results = organic.map(r => ({ title: r.title, snippet: r.snippet, link: r.link }));
+  if (kg.website && !kgOurs && !isSocialOrDirectory(kg.website)) business._results.push(boxAsResult(kg));
 
   // Gather phone candidates from all sources, then pick by consensus (a real
   // number recurs; the wrong toll-free appears once) — fixes the ON Cafe bug.
   const phoneCandidates = [];
   if (business.phone) phoneCandidates.push({ raw: business.phone, weight: business.phoneFromMaps ? 6 : 3 });
   if (kgOurs && kg.phoneNumber) phoneCandidates.push({ raw: kg.phoneNumber, weight: 4 });
-  phoneCandidates.push(...phonesAbout(business, organic, areaText, cc));
+  phoneCandidates.push(...phonesAbout(business, organic, areaText, cc, country));
 
   for (const r of organic) {
     const link = r.link || '';
@@ -496,30 +482,12 @@ async function enrichBusiness(business, location, country, log, opts = {}) {
       if (um && !IG_RESERVED.has(um[1].toLowerCase())) { h = um[1]; u = `https://www.instagram.com/${um[1]}/`; }
       if (!h) { const tm = snippet.match(/\(@([A-Za-z0-9._]{2,30})\)/); if (tm) { h = tm[1]; u = `https://www.instagram.com/${tm[1]}/`; } }
       // An Arabic-only name cannot be compared with a handle, so there the result's own words decide.
-      const ours = h && (verifyHandle(h, business.name) || (!/[a-z]{3}/i.test(business.name) && isAbout(business.name, snippet, areaText)));
+      const ours = h && (verifyHandle(h, business.name, areaText) || (!/[a-z]{3}/i.test(business.name) && isAbout(business.name, snippet, areaText)));
       if (ours && !isChain(h)) {
         business.instagramHint = { handle: h, url: u, followers: parseFollowers(snippet), posts: parsePosts(snippet), bio: snippet.slice(0, 300) };
         const bioPhone = bestPhone(snippet);
         if (bioPhone) phoneCandidates.push({ raw: bioPhone, weight: 2 }); // IG bio number is reliable
       }
-    }
-
-    // Website — only accept a domain whose NAME matches the business (directory
-    // pages mention the name in their snippet but are not the business's site).
-    // The exact-match clause catches short cores the length>=4 rule misses
-    // (e.g. "HAI" → hai.sa) without opening the door to loose 3-char matches.
-    if (!business.website && link && !isSocialOrDirectory(link) && !tldCountryConflict(link, getCountryCode(country))) {
-      try {
-        const host = new URL(link).hostname.replace(/^www\./, '');
-        const hostCore = host.replace(/\.[a-z.]+$/i, '').replace(/[^a-z0-9]/gi, '').toLowerCase();
-        const looseMatch = nameCore.length >= 4 && hostCore.includes(nameCore.slice(0, Math.min(6, nameCore.length)));
-        const exactMatch = nameCore.length >= 3 && hostCore === nameCore;
-        if (nameCore && (looseMatch || exactMatch)) {
-          business.website = cleanUrl(link);
-        } else if (nameCore.length < 3 && arabicTitleMatch(business.name, r.title, link)) {
-          business.website = cleanUrl(link);
-        }
-      } catch {}
     }
   }
 
@@ -548,7 +516,6 @@ async function secondLook(business, city, country, log) {
   // Works keyless — serper('/search') degrades to the free DDG/Bing engine.
   const apiKey = process.env.SERPER_API_KEY;
   const cc = getCountryCode(country);
-  const nameCore = normalizeForMatch(business.name);
   const wanted = [!business.instagramHint && 'instagram', !business.tiktokHint && 'tiktok'].filter(Boolean).join(' ');
   const q = [cleanSearchName(business.name) || business.name, city, country, wanted].filter(Boolean).join(' ');
 
@@ -566,34 +533,17 @@ async function secondLook(business, city, country, log) {
     else if (social?.platform === 'tiktok' && !business.tiktokHint) business.tiktokHint = social.handle;
   }
   if (!business.instagramHint) business.instagramHint = instagramFromResults(organic, business.name, city, country);
-  if (!business.tiktokHint) business.tiktokHint = (tiktokFromResults(organic, business.name) || {}).handle || null;
+  if (!business.tiktokHint) business.tiktokHint = (tiktokFromResults(organic, business.name, null, areaText) || {}).handle || null;
 
-  if (!business.website) {
-    if (kg.website && !isSocialOrDirectory(kg.website) && !tldCountryConflict(kg.website, cc)) business.website = cleanUrl(kg.website);
-    for (const r of organic) {
-      if (business.website) break;
-      const link = r.link || '';
-      if (!link || isSocialOrDirectory(link) || tldCountryConflict(link, cc)) continue;
-      try {
-        const host = new URL(link).hostname.replace(/^www\./, '');
-        const hostCore = host.replace(/\.[a-z.]+$/i, '').replace(/[^a-z0-9]/gi, '').toLowerCase();
-        const core = nameCore.slice(0, Math.min(6, nameCore.length));
-        // Reverse containment (name ⊃ host) needs a ≥6-char host core — a short
-        // host like "boots" inside "bootsbonesbbq" is a different business.
-        if (nameCore.length >= 4 && (hostCore.includes(core) || (hostCore.length >= 6 && nameCore.includes(hostCore.slice(0, 6))))) {
-          business.website = cleanUrl(link);
-        } else if (nameCore.length < 3 && arabicTitleMatch(business.name, r.title, link)) {
-          business.website = cleanUrl(link);
-        }
-      } catch {}
-    }
-    if (business.website) log(`🌐 Website (second look): ${business.website}`);
+  if (!business.website && kg.website && !isSocialOrDirectory(kg.website) && !tldCountryConflict(kg.website, cc)) {
+    if (kgOurs) { business.website = cleanUrl(kg.website); log(`🌐 Website (second look): ${business.website}`); }
+    else business._results.push(boxAsResult(kg));
   }
 
   if (!business.phone) {
     const cands = [];
     if (kgOurs && kg.phoneNumber) cands.push({ raw: kg.phoneNumber, weight: 4 });
-    cands.push(...phonesAbout(business, organic, areaText, cc));
+    cands.push(...phonesAbout(business, organic, areaText, cc, country));
     const pick = pickPhone(cands, cc);
     if (pick) { business.phone = pick; log(`📞 Phone (second look): ${pick}`); }
   }

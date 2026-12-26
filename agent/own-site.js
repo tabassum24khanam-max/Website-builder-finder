@@ -10,31 +10,18 @@
 //   guessSite    — tries the addresses the name would have ("Shrimp Anatomy" →
 //                  shrimpanatomysa.com). Runs BEFORE the paid lookup, so a
 //                  business that has a website is dropped for nothing.
-//   findOwnSite  — reads the search results of the paid lookup: emails on a
-//                  company domain, links whose address contains the name.
-// Anything weaker than proof is only a POSSIBLE site, shown as a ⚠️ flag on the
-// lead — never a reason to drop it.
+//   siteAmong    — reads the search results of the paid lookup: emails on a
+//                  company domain, links whose address carries the name.
+// The page itself is read before it counts. Anything weaker than proof is only a
+// POSSIBLE site, shown as a ⚠️ flag on the lead — never a reason to drop it.
 
 const dns = require('dns');
-const { httpGet, withTimeout, isSocialOrDirectory, arabicNameTokens, toNational, tldCountryConflict, knownCountryCode, DIAL } = require('./util');
-const { isAbout, nameWords, plain } = require('./identity');
+const { httpGet, withTimeout, isSocialOrDirectory, toNational, tldCountryConflict, knownCountryCode, DIAL } = require('./util');
+const { isAbout, nameWords, mainName, isTitled, soundsLike, plain } = require('./identity');
 const { categoryInfo, isArabicMarket } = require('./categories');
 
 const FREE_MAIL = /(^|\.)(gmail|googlemail|hotmail|outlook|live|msn|yahoo|ymail|rocketmail|icloud|me|mac|aol|proton|protonmail|pm|yandex|gmx|mail|inbox|zoho|zohomail|qq|163|126|tutanota|fastmail|hey)\.[a-z.]{2,8}$/i;
 const PARKED = /domain (is )?for sale|\.[a-z]{2,8} is for sale|premium domain|buy this domain|this domain (name )?(may be|is) for sale|parked (free|domain)|sedoparking|godaddy\.com\/domainsearch|dan\.com|afternic|hugedomains|domain has expired|account (has been )?suspended|coming soon|under construction|default web site page|index of \/|it works!|location\.href\s*=\s*["']\/lander|domain (name )?is (available|registered)|welcome to nginx|website is (not available|no longer)/i;
-
-// Words that say nothing about WHICH business it is.
-const GENERIC = new Set(('al el the and for of co com company companies est establishment corp corporation inc ltd llc group holding holdings ' +
-  'contracting contractor contractors cont general trading trade construction building builders engineering engineers consulting consultants ' +
-  'consultancy office offices center centre services service solutions international national global gulf arabia arabian saudi ksa riyadh jeddah ' +
-  'dammam real estate realty properties property development developers investment perfumes perfume oud travel tourism tours agency agencies ' +
-  'marketing media design interior architects architecture studio shop store mall restaurant cafe coffee clinic medical dental pharmacy hotel ' +
-  'auto car cars systems technology tech digital new modern best first star city world').split(/\s+/));
-
-function latinNameTokens(name) {
-  return String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').split(' ')
-    .filter(w => w.length >= 4 && !GENERIC.has(w) && !/^\d+$/.test(w));
-}
 
 const hostCore = (h) => String(h || '').toLowerCase().replace(/^www\./, '').replace(/\.[a-z.]+$/, '').replace(/[^a-z0-9]/g, '');
 
@@ -44,75 +31,6 @@ function safeHost(h) {
   if (/\.(local|localhost|internal|lan|home|corp|test|invalid|example)$/.test(h)) return null;
   if (/^\d+\.\d+\.\d+\.\d+$/.test(h)) return null;
   return h;
-}
-
-// Does a piece of text (title + snippet) talk about THIS business?
-function mentionsBusiness(text, name) {
-  const t = String(text || '');
-  const lat = latinNameTokens(name);
-  if (lat.length && lat.some(w => t.toLowerCase().includes(w))) return true;
-  const ar = arabicNameTokens(name);
-  return ar.length > 0 && ar.every(w => t.includes(w));
-}
-
-const EMAIL_G = /\b[A-Za-z0-9._%+\-]+@([A-Za-z0-9.\-]+\.[A-Za-z]{2,10})\b/g;
-
-// From search results about the business → candidate own domains.
-function candidateDomains(name, results) {
-  const tokens = latinNameTokens(name);
-  const out = new Map(); // host -> { host, nameInHost, via }
-  const add = (host, via) => {
-    host = safeHost(host); if (!host) return;
-    host = host.replace(/^www\./, '');
-    if (FREE_MAIL.test(host) || isSocialOrDirectory('https://' + host + '/')) return;
-    const core = hostCore(host);
-    const nameInHost = tokens.some(w => core.includes(w));
-    const prev = out.get(host);
-    if (!prev || (nameInHost && !prev.nameInHost)) out.set(host, { host, nameInHost, via });
-  };
-  for (const r of results || []) {
-    const text = `${r.title || ''} ${r.snippet || ''}`;
-    if (!mentionsBusiness(text, name)) continue;
-    let m; EMAIL_G.lastIndex = 0;
-    while ((m = EMAIL_G.exec(text))) add(m[1], 'email');
-    if (r.link) { try { const h = new URL(r.link).hostname; if (tokens.some(w => hostCore(h).includes(w))) add(h, 'link'); } catch (_) {} }
-  }
-  // Strongest first: name in the domain, then emails.
-  return [...out.values()].sort((a, b) => (b.nameInHost - a.nameInHost) || ((b.via === 'email') - (a.via === 'email'))).slice(0, 3);
-}
-
-async function loadSite(host) {
-  for (const url of [`https://${host}/`, `http://${host}/`]) {
-    try {
-      const html = await httpGet(url, { timeoutMs: 7000, maxBytes: 200000 });
-      if (html && html.length > 1500) return { url, html };
-    } catch (_) {}
-  }
-  return null;
-}
-
-function pageShowsBusiness(html, name, host) {
-  const text = String(html || '').replace(/<script[\s\S]*?<\/script>|<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ')
-    .split(host).join(' '); // the site naming its own domain proves nothing
-  return mentionsBusiness(text, name);
-}
-
-// → { confirmed: url|null, possible: url|null, reason }
-async function findOwnSite(name, results, log = () => {}) {
-  const cands = candidateDomains(name, results);
-  let possible = null;
-  for (const c of cands) {
-    const site = await loadSite(c.host);
-    if (!site) continue;                               // domain doesn't serve a site (email-only domain) → not a website
-    if (PARKED.test(site.html.slice(0, 20000))) continue;
-    if (c.nameInHost || pageShowsBusiness(site.html, name, c.host)) {
-      log(`🌐 Own website found${c.via === 'email' ? ' via their email address' : ''}: ${c.host}`);
-      return { confirmed: `https://${c.host}/`, possible: null, reason: c.via };
-    }
-    if (!possible) possible = `https://${c.host}/`;
-  }
-  if (possible) log(`⚠️  Possible own website (not confirmed): ${possible}`);
-  return { confirmed: null, possible, reason: possible ? 'unconfirmed' : null };
 }
 
 // ── Whose page is this? ──────────────────────────────────────────────────────
@@ -144,11 +62,12 @@ const TALKS_ABOUT = {
   'Car Repair': /repair|\bauto|\bcars?\b|garage|workshop|maintenance|صيانة|سيارات|ورشة/i,
   'Law Offices': /law|legal|attorney|محام|قانون/i,
 };
+const NOT_A_KIND = new Set('company companies office offices center centre service services shop shops store stores general group'.split(' '));
 function talksAbout(text, biz) {
   const info = categoryInfo(biz.searchedCategory || biz.category);
   if (info && TALKS_ABOUT[info.key]) return TALKS_ABOUT[info.key].test(text);
   if (info && info.osmNameRegex) { try { return new RegExp(info.osmNameRegex, 'i').test(text); } catch (_) {} }
-  const words = String(`${biz.category || ''} ${biz.searchedCategory || ''}`).toLowerCase().split(/[^a-z\u0621-\u064a]+/).filter(w => w.length >= 4 && !GENERIC.has(w));
+  const words = String(`${biz.category || ''} ${biz.searchedCategory || ''}`).toLowerCase().split(/[^a-z\u0621-\u064a]+/).filter(w => w.length >= 4 && !NOT_A_KIND.has(w));
   const low = text.toLowerCase();
   return words.some(w => low.includes(w.replace(/(?:ies|es|s)$/, '')));
 }
@@ -186,9 +105,9 @@ function factsOf(html) {
 function readPage(html) {
   const title = unescape((html.match(/<title[^>]{0,200}>([\s\S]{0,300}?)<\/title>/i) || [])[1]);
   const meta = [...html.slice(0, 150000).matchAll(/<meta\b[^>]{0,800}>/gi)].slice(0, 80).map(m => m[0]).filter(m => /\b(?:name|property)=["']?(?:description|og:title|og:site_name|og:description|application-name)\b/i.test(m)).slice(0, 8)
-    .map(m => unescape((m.match(/content=(?:"([^"]{0,400})|'([^']{0,400}))/i) || []).slice(1).find(Boolean))).join(' ');
+    .map(m => unescape((m.match(/content=(?:"([^"]{0,400})|'([^']{0,400}))/i) || []).slice(1).find(Boolean))).filter(Boolean);
   const links = [...html.matchAll(/\bhref=["']([^"'?#]{2,200})/gi)].map(m => m[1]).join(' ').slice(0, 40000);
-  return { head: `${title} ${meta}`.trim(), text: visibleText(html), facts: factsOf(html), links };
+  return { head: [title, ...meta].join(' | '), text: visibleText(html), facts: factsOf(html), links };
 }
 const WORLD = /\b(?:albania|argentina|australia|austria|belgium|brazil|canada|chile|china|colombia|croatia|denmark|egypt|finland|france|germany|greece|india|indonesia|ireland|italy|japan|kenya|malaysia|mexico|morocco|netherlands|norway|poland|portugal|romania|serbia|singapore|spain|sweden|switzerland|thailand|turkey|ukraine|vietnam)\b/g;
 const WORLD_ANY = new RegExp(WORLD.source.replace('albania|', 'albania|usa|united states|united kingdom|scotland|california|london|new york|'));
@@ -198,9 +117,16 @@ const joinDigits = s => String(s || '').replace(/[\u0660-\u0669]/g, d => d.charC
 // town itself must be named: half of America has a "Cohen Law".
 const SMALL = new Set(['sa', 'ae', 'kw', 'qa', 'bh', 'om', 'jo', 'lb', 'sg', 'hk', 'ie', 'nz']);
 
+// Does a text name the searched place (in a small market: or the country)?
+function namesPlace({ country, area = '', near = area } = {}) {
+  const words = s => plain(s).split(/[^a-z\u0621-\u064a]+/).filter(w => w.length >= 4 && !NOT_A_PLACE.has(w));
+  const places = words(near), land = SMALL.has(knownCountryCode(country)) ? words(country) : [];
+  return (text, { worldwide = false } = {}) => { const low = plain(text); return (worldwide ? places : places.concat(land)).some(w => low.includes(w) || (IN_ARABIC[w] && String(text).includes(IN_ARABIC[w]))); };
+}
+
 // 'yes' = theirs, 'maybe' = the name fits but nothing ties it to this place, 'no'.
 // `near`: the searched district and city. `area` may hold the street address too, whose words prove nothing.
-function whoseSite(page, biz, { country, area = '', near = area } = {}) {
+function whoseSite(page, biz, { country, area = '', near = area, strict = false } = {}) {
   if (!page || !page.html || page.status >= 400 || PARKED.test(page.html.slice(0, 20000))) return 'no';
   if (isSocialOrDirectory(page.url)) return 'no';
   const cc = knownCountryCode(country), { head, text, facts, links } = readPage(page.html), host = new URL(page.url).hostname.toLowerCase();
@@ -208,21 +134,18 @@ function whoseSite(page, biz, { country, area = '', near = area } = {}) {
   const national = toNational(biz.phone, cc || 'sa');
   if (national.length >= 7 && raw.includes(national)) return 'yes'; // their number stands on it
   if (tldCountryConflict(page.url, cc || '')) return 'no';
-  const words = nameWords(biz.name, area), own = words.latin.length >= words.arabic.length ? words.latin : words.arabic;
+  const words = nameWords(mainName(biz.name, area), area), own = words.latin.length >= words.arabic.length ? words.latin : words.arabic, lone = own.length === 1 && words.placed;
   if (!own.length) return 'no';
-  const squeezed = plain(head).replace(/[^a-z0-9\u0621-\u064a]+/g, '');
-  // One word ("Kantami", "Wagyu") must be what the page calls itself.
-  const named = own.length >= 2 ? isAbout(biz.name, `${head} ${text.slice(0, 40000)} ${facts}`, area) : words.latin.concat(words.arabic).some(w => squeezed.includes(w));
-  if (!named) return 'no';
+  // "المسواك" on a page in English: "AlMeswak". Good for a flag, not more.
+  if (!carriesName({ host, head, text: strict ? '' : `${text.slice(0, 40000)} ${facts}` }, biz, { country, area })) return !words.latin.length && soundsLike(own, host, head) && talksAbout(all, biz) ? 'maybe' : 'no';
   const low = `${plain(all)} ${links.toLowerCase()}`, dial = cc && DIAL[cc], small = SMALL.has(cc);
-  const clear = own.length >= 2 || own[0].length >= 7; // a name few others have
+  const titled = squeeze(mainName(biz.name, area)).length >= 8 && isTitled(biz.name, head, area); // the title is the whole name, kind of business included
+  const rare = !lone && (own.length >= 2 || own[0].length >= 7), clear = rare || (!lone && titled); // a name few others have
   const worldwide = [...new Set(low.match(WORLD) || [])].length > 6; // a list of all countries
-  const places = plain(near).split(/[^a-z\u0621-\u064a]+/).filter(w => w.length >= 4 && !NOT_A_PLACE.has(w));
-  const land = small && !worldwide ? plain(country).split(/[^a-z]+/).filter(w => w.length >= 4 && !NOT_A_PLACE.has(w)) : [];
-  const here = places.concat(land).some(w => low.includes(w) || (IN_ARABIC[w] && all.includes(IN_ARABIC[w])))
+  const here = namesPlace({ country, near })(`${all} ${links}`, { worldwide })
     || (small && (host.endsWith('.' + cc) || (dial && new RegExp('\\+' + dial + '\\d{7}').test(raw))))
-    || (cc === 'sa' && (/\bksa\b/.test(low) || /(?:sa|ksa)$/.test(hostCore(host))))
-    || (clear && small && isArabicMarket(country, area) && /[\u0621-\u064a]{4}/.test(text)); // it speaks to this region
+    || (cc === 'sa' && (/\bksa\b/.test(low) || /(?:sa|ksa)$/.test(hostCore(host)) || /(?<!\d)9200\d{5}(?!\d)/.test(raw)))
+    || (rare && small && isArabicMarket(country, area) && /[\u0621-\u064a]{4}/.test(text)); // it speaks to this region
   // A single common word ("Tone", "The Pergola") needs the page to present itself as this kind of business.
   if (here && talksAbout(clear && (small || own.length >= 2) ? all : `${head} ${host}`, biz)) return 'yes';
   if (!clear) return 'no';
@@ -353,10 +276,99 @@ async function listedSite(url, biz, where, load = loadPage) {
   if (page.status >= 400 || isSocialOrDirectory(page.url) || PARKED.test(page.html.slice(0, 20000))) return 'no';
   if ((await checkPage(page, biz, where, load)).is !== 'no') return 'yes';
   const { head, text } = readPage(page.html), all = `${head} ${text}`;
-  if (isAbout(biz.name, all, where.area) || mentionsBusiness(all, biz.name)) return 'yes';
+  const words = nameWords(biz.name, where.area), low = plain(all);
+  if (isAbout(biz.name, all, where.area) || [...words.latin, ...words.arabic].some(w => w.length >= 4 && low.includes(w)) || nameInHost(new URL(page.url).hostname, biz, where) === 'all') return 'yes';
   // Nothing to read, or written in other letters than the name: cannot tell.
-  const words = nameWords(biz.name, where.area), script = words.latin.length ? /[a-z]{3}/gi : /[\u0621-\u064a]{3}/g;
+  const script = words.latin.length ? /[a-z]{3}/gi : /[\u0621-\u064a]{3}/g;
   return text.length < 400 || (text.match(script) || []).length < 40 ? 'maybe' : 'no';
+}
+
+// The whole name as it would be written in an address, kind of business and town included:
+// "thebarberhouse", "thesalondubai", "myhobokenhair".
+const labelsOf = host => String(host || '').toLowerCase().replace(/^www\./, '').split('.').slice(0, -1).map(l => l.replace(/[^a-z0-9]/g, ''));
+const squeeze = s => plain(s).replace(/[^a-z0-9\u0621-\u064a]+/g, '');
+function isWholeName(host, biz, where) {
+  const labels = labelsOf(host), whole = squeeze(mainName(biz.name, where.area)).replace(/[^a-z0-9]/g, '');
+  return (whole.length >= 9 && labels.some(l => l.includes(whole))) || guessHosts(biz, where).some(h => labels.includes(h.split('.')[0].replace(/-/g, '')));
+}
+// "Rose" and "So Fit" are parts of many other words ("Primrose", "Sofitel").
+const isShort = words => words.join('').length < 7;
+
+// Does the address carry the name? 'all' of its own words ("marcorestaurant.com"), 'some' of
+// them, or null. Words like "nail", "salon" and "studio" are everybody's and prove nothing.
+function nameInHost(host, biz, where = {}) {
+  const labels = labelsOf(host), joined = labels.join(''), { latin } = nameWords(mainName(biz.name, where.area), where.area);
+  const own = latin.join('');
+  if ((!isShort(latin) && latin.every(w => joined.includes(w))) || (own.length >= 3 && labels.includes(own)) || isWholeName(host, biz, where)) return 'all';
+  const initials = String(biz.name || '').split(/[^A-Za-z]+/).filter(w => w && !/^(?:and|the|of|for|in|by)$/i.test(w)).map(w => w[0]).join('').toLowerCase(); // "Human Relations Institute and Clinics" → hric
+  return latin.some(w => w.length >= 4 && joined.includes(w)) || (initials.length >= 4 && initials.length < 8 && labels.some(l => l.startsWith(initials))) ? 'some' : null;
+}
+
+// Does a page call itself by this name? One word ("Kantami") must be in its title.
+function carriesName({ host, head, text }, biz, where) {
+  const name = mainName(biz.name, where.area), { latin, arabic, placed } = nameWords(name, where.area);
+  // "شركة الشقران للتكييف والأعمال" calls itself "الشقران" on alshagran.com.sa.
+  if (isTitled(name, head, where.area) || (!latin.length && arabic.length && soundsLike(arabic, host) && isAbout(arabic[0], head))) return true;
+  return [latin, arabic].some((own) => {
+    if (!own.length) return false;
+    // "Al Malqa Compound" without the district is an ordinary word: the name must be there as a whole.
+    if (own.length === 1 && placed) return squeeze(`${host} ${head} ${text}`).includes(squeeze(name).replace(/^(?:al|the)/, '')) || labelsOf(host).some(l => l.startsWith(own[0]));
+    if (isShort(own)) return new RegExp(`(?:^|[^a-z0-9\u0621-\u064a])(?:وال|ال|لل)?${own.join('[^a-z0-9\u0621-\u064a]*(?:وال|ال|لل)?')}(?![a-z0-9\u0621-\u064a])`).test(plain(own.length > 1 ? `${head} ${text}` : head)) || isWholeName(host, biz, where);
+    return own.length > 1 ? isAbout(name, `${head} ${text}`, where.area) : squeeze(head).includes(own[0]);
+  });
+}
+
+const EMAIL_G = /\b[A-Za-z0-9._%+\-]{1,64}@([A-Za-z0-9.\-]{1,100}\.[A-Za-z]{2,10})\b/g;
+// A website of theirs among the results of a look-up. Google also shows the shop next
+// door, so a page only counts when it is about them. Free.
+// → { confirmed: url|null, possible: url|null }
+async function siteAmong(them, results, where, log = () => {}, { load = loadPage } = {}) {
+  const biz = them.latin ? { ...them, name: `${them.latin} | ${them.name}` } : them; // how an Arabic name is written in Latin letters, if a map knows it
+  const cc = knownCountryCode(where.country) || '', here = namesPlace(where), found = new Map(); // host → what speaks for it
+  const name = mainName(biz.name, where.area), { latin, arabic, placed } = nameWords(name, where.area), nameless = !latin.length && !arabic.length;
+  const phrase = squeeze(name), whole = host => isWholeName(host, biz, where);
+  const clear = Math.max(latin.length, arabic.length) >= 2 || (!placed && latin.concat(arabic).some(w => w.length >= 7)); // a name few others have
+  // A name of everyday words ("The Barber House") must be there as a whole. So may a short one: "ياس للعطور".
+  const isOurs = (text, title) => (phrase.length >= 8 && squeeze(text).includes(phrase)) || isTitled(name, title, where.area) || (!nameless && isAbout(name, text, where.area));
+  const add = (host, points, by = null, titled = false) => {
+    host = safeHost(host); if (!host) return;
+    host = host.replace(/^www\./, '');
+    if (FREE_MAIL.test(host) || isSocialOrDirectory(host) || tldCountryConflict(`https://${host}/`, cc)) return;
+    const old = found.get(host) || { points: 0, by: null, titled: false };
+    found.set(host, { points: Math.max(points, old.points), by: by || old.by, titled: titled || old.titled });
+  };
+  for (const r of results || []) {
+    const text = `${r.title || ''} ${r.snippet || ''}`, about = isOurs(text, r.title);
+    if (about) for (const m of text.matchAll(EMAIL_G)) { const named = nameInHost(m[1], biz, where); add(m[1], named ? 3 : 1, named && !nameless ? 'email' : null); }
+    let u; try { u = new URL(r.link); } catch (_) { continue; }
+    const named = nameInHost(u.hostname, biz, where), depth = u.pathname.split('/').filter(Boolean).length;
+    const titled = depth <= 1 && phrase.length >= 8 && isTitled(name, r.title, where.area); // "ياس للعطور | Shop": the whole name, worth a flag at least
+    if (named === 'all') add(u.hostname, about ? 3 : 2, about && !nameless && here(text) ? 'link' : null);
+    else if (named) add(u.hostname, 1);
+    else if (about && (clear || !latin.length) && depth <= (latin.length ? 0 : 1) && isOurs(r.title, r.title)) add(u.hostname, latin.length || depth ? 1 : 2, null, titled); // their name in the title only: "مدائن ريما" → madainrema.sa
+    else if (!latin.length && soundsLike(arabic, u.hostname, r.title)) add(u.hostname, 1);
+  }
+  const list = [...found].sort((a, b) => b[1].points - a[1].points).slice(0, 3);
+  const verdicts = await Promise.all(list.map(async ([host, { points, by, titled }]) => {
+    const url = `https://${host}/`;
+    const page = await load(url) || await load(`http://${host}/`);
+    const shut = !!page && SHIELD.has(page.status), parked = !!page && PARKED.test(page.html.slice(0, 20000)), dead = !page || (page.status >= 400 && !shut) || parked;
+    if (by === 'link' && clear) return { is: parked ? 'maybe' : 'yes', url }; // their name in the address, and Google's own text names them and the place
+    if (by === 'email') return { is: dead ? 'no' : 'yes', url }; // an address used only for email is not a website
+    if (dead || shut) return { is: points < 3 ? 'no' : shut ? 'yes' : 'maybe', url };
+    const { is, blank } = await checkPage(page, biz, { ...where, strict: points < 2 }, load);
+    if (points === 3) return { is: is === 'yes' || (clear && (is === 'maybe' || (blank && whole(host)))) ? 'yes' : 'maybe', url }; // blank: built with scripts, nothing to read
+    if (points === 2) return { is: is === 'no' && (blank || titled || whole(host)) ? 'maybe' : is, url };
+    // Only part of the name in the address, or none: the page must carry the whole name in its title.
+    // "Kathleen Facials & Skincare" → "Kathleen Skincare", same town, same kind of business: worth a flag.
+    const part = latin.filter(w => host.replace(/[^a-z0-9]/g, '').includes(w));
+    if (is === 'no' && part[0] === latin[0] && String(part[0]).length >= 5 && (await checkPage(page, { ...biz, name: part.join(' ') }, { ...where, strict: true }, load)).is === 'yes') return { is: 'maybe', url };
+    return { is, url };
+  }));
+  const theirs = verdicts.find(v => v.is === 'yes'), maybe = verdicts.find(v => v.is === 'maybe');
+  if (theirs) log(`🌐 Own website found: ${theirs.url}`);
+  else if (maybe) log(`⚠️  Possible own website (not confirmed): ${maybe.url}`);
+  return { confirmed: theirs ? theirs.url : null, possible: !theirs && maybe ? maybe.url : null };
 }
 
 // A page that only sends the visitor on ("Redirecting…") is followed once.
@@ -371,8 +383,8 @@ async function checkPage(page, biz, where, load = loadPage) {
   let is = whoseSite(page, biz, where);
   const url = new URL('/', page.url).href;
   if (is === 'yes' || page.status >= 400) return { is, url };
-  const { text } = readPage(page.html), sameSite = u => { try { const x = new URL(u, page.url); return x.hostname === new URL(page.url).hostname ? x.href : null; } catch (_) { return null; } };
-  if (text.length < 400) {
+  const { text } = readPage(page.html), blank = text.length < 400, sameSite = u => { try { const x = new URL(u, page.url); return x.hostname === new URL(page.url).hostname ? x.href : null; } catch (_) { return null; } };
+  if (blank) {
     const src = [...page.html.matchAll(/<script[^>]{1,300}?src=["']?([^"'\s>]{1,300})/gi)].map(m => sameSite(m[1])).filter(Boolean).find(u => /index|main|app|bundle/i.test(u));
     const js = src && await load(src);
     if (js && js.status < 400) is = whoseSite({ ...page, script: js.html }, biz, where);
@@ -381,7 +393,7 @@ async function checkPage(page, biz, where, load = loadPage) {
     const more = href && sameSite(href[1]) && await load(sameSite(href[1]));
     if (more && more.status < 400) is = whoseSite({ ...page, html: page.html + more.html }, biz, where);
   }
-  return { is, url };
+  return { is, url, blank };
 }
 
-module.exports = { queue, visibleText, findOwnSite, guessSite, listedSite, guessHosts, handleHosts, hostExists, whoseSite, checkPage, loadPage, candidateDomains, latinNameTokens, mentionsBusiness };
+module.exports = { queue, visibleText, guessSite, listedSite, siteAmong, nameInHost, guessHosts, handleHosts, hostExists, whoseSite, checkPage, loadPage };

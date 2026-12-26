@@ -43,7 +43,7 @@ async function findInstagram({ name, city, country, websiteUrl, hint, noSearch =
     try {
       const html = await httpGet(websiteUrl, { timeoutMs: 6000 });
       for (const m of html.matchAll(/instagram\.com\/([A-Za-z0-9._]{2,30})/gi)) {
-        if (verifyHandle(m[1], name)) {
+        if (verifyHandle(m[1], name, [city, country].filter(Boolean).join(' '))) {
           result.handle = m[1];
           result.url = `https://www.instagram.com/${m[1]}/`;
           log(`📸 Instagram found on website: @${m[1]}`);
@@ -106,6 +106,7 @@ async function searchInstagramOnce(q, name, city, country, log) {
 
 // Picks THIS business's Instagram out of search results already fetched (no request).
 function instagramFromResults(organic, name, city, country, log = () => {}) {
+  const area = [city, country].filter(Boolean).join(' ');
   for (const r of (organic || [])) {
     const snippet = `${r.title || ''} ${r.snippet || ''}`;
 
@@ -126,7 +127,7 @@ function instagramFromResults(organic, name, city, country, log = () => {}) {
     // names it let a reviewer's/influencer's post that merely mentions the
     // business (and its phone number) be attributed to the business.
     const hasLatinCore = (String(name).match(/[a-z]/gi) || []).length >= 3;
-    if (!verifyHandle(handle, name) && (hasLatinCore || !isAbout(name, snippet, [city, country].filter(Boolean).join(' ')))) continue;
+    if (!verifyHandle(handle, name, area) && (hasLatinCore || !isAbout(name, snippet, area))) continue;
     log(`📸 Verified Instagram: @${handle}`);
     return {
       handle,
