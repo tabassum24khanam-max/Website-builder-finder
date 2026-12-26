@@ -134,6 +134,7 @@ async function match(biz, { country, area = '' } = {}) {
   return {
     website: first(p => p.web), instagram: first(p => p.instagram), tiktok: first(p => p.tiktok), chain: ours.some(o => o.p.chain),
     phone: first(p => p.phones.map(normalizePhone).find(n => isValidPhone(n, cc))),
+    latin: first(p => namesOf(p).find(n => (n.match(/[a-z]/gi) || []).length >= 4)), // how the name is written in Latin letters
   };
 }
 

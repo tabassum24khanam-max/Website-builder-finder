@@ -6,7 +6,7 @@
 // name would have are tried. Both are remembered, so the next customer waits for nothing.
 
 const openPlaces = require('./open-places');
-const { guessSite, listedSite } = require('./own-site');
+const { guessSite, listedSite, handleHosts } = require('./own-site');
 const { remember } = require('./memory');
 const { withTimeout } = require('./util');
 
@@ -18,39 +18,59 @@ function townOf(location, country) {
   return String(location || '').split(',').map(p => p.trim()).filter(p => p.replace(/[^a-z]/gi, '').length >= 4 && p.toLowerCase() !== land).pop() || '';
 }
 
-// → { website, possible, chain, phone, instagram, tiktok }
-async function freeCheck(biz, { location, neighborhood, country }) {
+const whereIs = (biz, { location, neighborhood, country }) => {
   const near = [neighborhood, location].filter(Boolean).join(', ');
-  const where = { country, near, area: [near, biz.address, country].filter(Boolean).join(' '), city: townOf(location, country) };
-  const out = { website: null, possible: null, chain: false, phone: null, instagram: null, tiktok: null };
+  return { country, near, area: [near, biz.address, country].filter(Boolean).join(' '), city: townOf(location, country) };
+};
+const spotOf = (biz, near) => (typeof biz.lat === 'number' ? [biz.lat.toFixed(3), biz.lng.toFixed(3)] : [near]);
+const latin = s => (String(s || '').match(/[a-z]/gi) || []).length;
 
-  const known = await openPlaces.match(biz, { country, area: `${near} ${country || ''}` });
+// An answer counts for two weeks. One where some address did not answer counts for today.
+async function remembered(key, look) {
+  const today = [...key, new Date().toISOString().slice(0, 10)], quiet = { count: false };
+  const early = await remember(today, async () => null, quiet);
+  if (early) return early;
+  let unsure = null;
+  const sure = await remember(key, async () => { const a = await look(); if (a.unsure) unsure = a; return a.unsure ? null : a; }, { ...quiet, ttlMs: TWO_WEEKS });
+  if (unsure) await remember(today, async () => unsure, quiet);
+  return sure || unsure;
+}
+
+// → { website, possible, chain, phone, instagram, tiktok, handle }
+async function freeCheck(biz, place) {
+  const { country } = place, where = whereIs(biz, place);
+  const out = { website: null, possible: null, chain: false, phone: null, instagram: null, tiktok: null, handle: null };
+
+  const known = await openPlaces.match(biz, { country, area: `${where.near} ${country || ''}` });
   if (known) {
     Object.assign(out, { chain: !!known.chain, phone: known.phone, instagram: known.instagram, tiktok: known.tiktok });
     if (out.chain) return out;
   }
   if (biz.website) return out; // nothing left to look for
 
-  const spot = typeof biz.lat === 'number' ? [biz.lat.toFixed(3), biz.lng.toFixed(3)] : [near];
-  const handle = biz.instagramHint ? biz.instagramHint.handle : known && known.instagram;
-  const key = ['site', biz.name, ...spot, biz.phone, handle, known && known.website, country], today = [...key, new Date().toISOString().slice(0, 10)];
-  const look = async () => {
-    const site = known && known.website ? await listedSite(known.website, biz, where) : 'no';
+  // "افندار" says nothing about a web address. The map often has the Latin spelling too ("Avindar lounge").
+  const name = known && known.latin && latin(biz.name) < 3 ? `${biz.name} ${known.latin}` : biz.name;
+  const handle = out.handle = (biz.instagramHint ? biz.instagramHint.handle : known && known.instagram) || null;
+  const them = { ...biz, name, handle };
+  const found = await withTimeout(remembered(['site2', name, ...spotOf(biz, where.near), biz.phone, handle, known && known.website, country], async () => {
+    const site = known && known.website ? await listedSite(known.website, them, where) : 'no';
     if (site === 'yes') return { website: known.website };
-    const g = await guessSite({ ...biz, handle }, where);
+    const g = await guessSite(them, where);
     return { website: g.confirmed, possible: g.possible || (site === 'maybe' ? known.website : null), unsure: g.unsure && !g.confirmed };
-  };
-  // An answer counts for two weeks, one where some address could not be looked up for today.
-  const found = await withTimeout((async () => {
-    const early = await remember(today, async () => null, { count: false });
-    if (early) return early;
-    let unsure = null;
-    const sure = await remember(key, async () => { const a = await look(); if (a.unsure) unsure = a; return a.unsure ? null : a; }, { ttlMs: TWO_WEEKS, count: false });
-    if (unsure) await remember(today, async () => unsure, { count: false });
-    return sure || unsure;
-  })(), 17000, null);
+  }), 17000, null);
   if (found) { out.website = found.website; out.possible = found.possible; }
   return out;
 }
 
-module.exports = { freeCheck, townOf };
+// Its name on Instagram or TikTok, known since the look-up, often is the web address too:
+// "@avindar_6" → avindar.net. → { website, possible }
+async function siteOfHandle(biz, handle, place) {
+  const where = whereIs(biz, place), hosts = handleHosts(biz, where, handle);
+  if (!hosts.length) return {};
+  return withTimeout(remembered(['handle', biz.name, ...spotOf(biz, where.near), biz.phone, handle, place.country], async () => {
+    const g = await guessSite({ ...biz, handle }, where, undefined, { hosts });
+    return { website: g.confirmed, possible: g.possible, unsure: g.unsure };
+  }), 14000, {});
+}
+
+module.exports = { freeCheck, siteOfHandle, townOf };

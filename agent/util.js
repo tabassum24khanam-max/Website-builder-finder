@@ -212,7 +212,24 @@ function cleanUrl(u) {
   try { new URL(s); return s.split('#')[0]; } catch { return null; }
 }
 
-const SOCIAL_OR_DIRECTORY = /instagram\.com|facebook\.com|fb\.com|tiktok\.com|linkedin\.com|youtube\.com|youtu\.be|twitter\.com|x\.com|snapchat\.com|pinterest\.|threads\.net|whatsapp\.com|wa\.me|t\.me|telegram\.|tripadvisor\.|yelp\.|foursquare\.|zomato\.|trustpilot\.|maps\.google|google\.[a-z.]+\/maps|goo\.gl\/maps|maps\.app|wikipedia\.org|wikiwand\.|wikidata\.|opentable\.|grubhub\.|doordash\.|ubereats\.|deliveroo\.|talabat\.|hungerstation\.|jahez\.|chefz\.|toyou\.|mrsool\.|swiggy\.|district\.in|noon\.com|amazon\.|booking\.com|agoda\.|expedia\.|hotels\.com|justdial\.|sulekha\.|menupages\.|wafyapp\.|mexil\.|linktr\.ee|bit\.ly|tinyurl\.|restaurants?-world\.|menu-world\.|menu-res\.|restaurant-?guru\.|wheree\.|near-place\.|top10place\.|places-world\.|\.menu-[a-z]+\.|restaurants?-guide\.|goto-where\.|taker\.io|finedinemenu\.|yallaqrcodes\.|mahally\.|mat3am\.|ksarestaurant\.|eyeofriyadh\.|cafesriyadh\.|saudicoffeecrafters\.|wanderboat\.|wanderlog\.|welcomesaudi\.|safarway\.|timeoutriyadh\.|whatsonsaudiarabia\.|qavashop\.|daymarkcoffeeguide\.|houseofsaud\.|the-fork\.|thefork\.|restaurantji\.|wa\.link|linkin\.bio|beacons\.ai|taplink\.|bio\.link|lnk\.bio|solo\.to|msha\.ke|maroof\.sa|sites\.google\.com|houzz\.|angi\.com|homeadvisor\.|bbb\.org|thumbtack\.|buildzoom\.|porch\.com|nextdoor\.|yellowpages\.|manta\.com|directoryksa\.|saudiayp\.|leadstal\.|gludo\.|protenders\.|opensooq\.|mourjan\.|haraj\.com|yango\.com|2gis\.|omegasoftware\.|foodics\.|easymenu\.|business\.site|glossgenius\.com|hub\.biz|square\.site|booksy\.|fresha\.|treatwell\./i;
+// Pages that are not a website of the business's own: social pages, maps, delivery
+// apps, directories, menu and booking pages, link lists, short links. The names are
+// looked for at the start of a part of the host ("www.x.com"), because "x.com" is
+// also the end of medex.com and "hotels.com" the end of rosehotels.com.
+const NOT_OWN_SITE = [
+  // social and chat
+  'instagram.com facebook.com fb.com fb.me tiktok.com linkedin.com youtube.com youtu.be twitter.com x.com t.co snapchat.com pinterest. threads.net threads.com whatsapp.com wa.me wa.link t.me telegram.',
+  // maps and short links
+  'maps.google goo.gl maps.app g.page g.co share.google maps.apple.com waze.com 2gis. bit.ly tinyurl. cutt.ly rb.gy shorturl.at qrco.de me-qr.com scan.page',
+  // link lists
+  'linktr.ee linkin.bio beacons.ai taplink. bio.link lnk.bio solo.to msha.ke heylink.me campsite.bio allmylinks.com linkpop.com bento.me flow.page',
+  // delivery, menus, ordering, table and appointment booking
+  'zomato. opentable. grubhub. doordash. ubereats. deliveroo. talabat. hungerstation. jahez. chefz. thechefz. toyou. mrsool. swiggy. district.in noon.com amazon. careem. keeta. order.online toasttab.com chownow.com slicelife.com menufy.com beyondmenu.com seamless.com postmates.com allmenus.com zmenu.com singleplatform.com menupages. gloriafood.com flipdish. chatfood.io foodbit.io taker.io foodics. finedinemenu. easymenu. yallaqrcodes. omegasoftware. the-fork. thefork. resy.com sevenrooms.com booking.com agoda. expedia. hotels.com square.site glossgenius.com booksy. fresha. treatwell. vagaro.com setmore.com calendly.com styleseat.com zocdoc.com vezeeta.com',
+  // directories and guides
+  'tripadvisor. yelp. foursquare. trustpilot. wikipedia.org wikiwand. wikidata. justdial. sulekha. wafyapp. mexil. wheree. near-place. top10place. places-world. goto-where. mahally. mat3am. ksarestaurant. eyeofriyadh. cafesriyadh. saudicoffeecrafters. wanderboat. wanderlog. welcomesaudi. safarway. timeoutriyadh. whatsonsaudiarabia. qavashop. daymarkcoffeeguide. houseofsaud. restaurantji. maroof.sa sites.google.com houzz. angi.com homeadvisor. bbb.org thumbtack. buildzoom. porch.com nextdoor. yellowpages. manta.com directoryksa. saudiayp. leadstal. gludo. protenders. opensooq. mourjan. haraj.com yango.com business.site hub.biz',
+].join(' ').split(' ').map(n => n.replace(/\./g, '\\.') + (n.endsWith('.') ? '' : '(?![\\w-])')); // "yelp." is any yelp.…, "x.com" only that
+const SOCIAL_OR_DIRECTORY = new RegExp('^(?:https?:)?(?://)?(?:[^/?#]*[.@])?(?:' + NOT_OWN_SITE.join('|')
+  + '|google\\.[a-z.]+/maps|restaurants?-(?:world|guide)\\.|menu-[a-z]+\\.|restaurant-?guru\\.)', 'i');
 
 // A Maps "website" that is really a WhatsApp chat link carries the business's
 // own number (first-party) — keep it instead of throwing it away.
@@ -237,7 +254,7 @@ function arabicNameTokens(name) {
 }
 
 function isSocialOrDirectory(url) {
-  return SOCIAL_OR_DIRECTORY.test(url || '');
+  return SOCIAL_OR_DIRECTORY.test(String(url || '').trim().slice(0, 400));
 }
 
 // A business's own Google Maps listing / knowledge graph sometimes has

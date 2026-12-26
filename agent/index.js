@@ -16,7 +16,7 @@ const { findInstagram } = require('./instagram');
 const { findPhone } = require('./phone-agent');
 const { aiEnrich } = require('./ai-enrich');
 const { findOwnSite, queue } = require('./own-site');
-const { freeCheck } = require('./free-check');
+const { freeCheck, siteOfHandle } = require('./free-check');
 const { aiCheckBusiness } = require('./ai-extract');
 const { isNameless } = require('./identity');
 const memory = require('./memory');
@@ -148,7 +148,7 @@ async function runSearchInner(searchConfig, broadcast, ctx) {
           forget(biz, r.chain ? 'part of a chain' : `already has a website (${r.website})`, !r.chain);
         } else if (r) {
           if (r.website) biz.website = r.website;
-          biz.possibleWebsite = r.possible; biz.spare = r.phone;
+          biz.possibleWebsite = r.possible; biz.spare = r.phone; biz.triedHandle = r.handle;
           if (r.instagram && !biz.instagramHint) biz.instagramHint = { handle: r.instagram, url: `https://www.instagram.com/${r.instagram}/` };
           if (r.tiktok && !biz.tiktokHint) biz.tiktokHint = r.tiktok;
           sort();
@@ -196,7 +196,7 @@ async function runSearchInner(searchConfig, broadcast, ctx) {
       // Overall hard cap per business — if anything drags, we move on.
       let lead = null;
       try {
-        lead = await withTimeout(processBusiness(biz, { location: cityLabel, country, category, no_website_only, aiMode }, bizLog, halted), aiMode ? 150000 : BUSINESS_BUDGET_MS, null);
+        lead = await withTimeout(processBusiness(biz, { location: cityLabel, neighborhood, country, no_website_only, aiMode }, bizLog, halted), aiMode ? 150000 : BUSINESS_BUDGET_MS, null);
       } catch (e) {
         if (halted()) return;
         log(`⚠️  ${biz.name}: ${e.message}`, 'warn');
@@ -351,7 +351,7 @@ async function* findCandidates({ category, city, neighborhood, zip, country, lat
 // Lean per-business pipeline — only what the goal needs (phone, Instagram,
 // location, website yes/no). No AI website grading, AI scoring, LinkedIn, or
 // paid email lookups. The free checks are already done (see freeCheck).
-async function processBusiness(biz, { location, country, no_website_only, aiMode }, log, shouldStop) {
+async function processBusiness(biz, { location, neighborhood, country, no_website_only, aiMode }, log, shouldStop) {
   const meter = require('./meter');
   // tight: one look-up at most. saver: none at all (an AI search keeps its one, the AI reads it).
   const efficient = meter.isEfficient(), tight = () => efficient || meter.isSaver(), saver = meter.isSaver() && !aiMode;
@@ -445,6 +445,19 @@ async function processBusiness(biz, { location, country, no_website_only, aiMode
   if (biz.tiktokHint) { const h = String(biz.tiktokHint).replace(/^@/, ''); tiktok = { handle: h, url: `https://www.tiktok.com/@${h}` }; }
   if (shouldStop()) return null;
 
+  // 2a — its name there often is its web address too. Free, and only for a name not tried before.
+  const addressOfHandle = async () => {
+    const handle = ig.handle || tiktok.handle;
+    if (biz.website || !handle || handle === biz.triedHandle) return;
+    biz.triedHandle = handle;
+    const own = await siteOfHandle(biz, handle, { location, neighborhood, country });
+    if (own.website) { biz.website = own.website; learned = true; fromCache = false; }
+    else possibleWebsite = possibleWebsite || own.possible || null;
+  };
+  await addressOfHandle();
+  if (shouldStop()) return null;
+  if (no_website_only && biz.website) { saveCache(); return hasSite(); }
+
   // 2b — AI deep research: one small AI request reads the results and checks everything found.
   let aiWhy = '';
   if (aiMode && (biz._results || []).length) {
@@ -461,6 +474,9 @@ async function processBusiness(biz, { location, country, no_website_only, aiMode
       if (tiktok.handle && !x.tiktokOk) tiktok = { handle: null, url: null };
       if (x.tiktok && !tiktok.handle) tiktok = { handle: x.tiktok, url: `https://www.tiktok.com/@${x.tiktok}` };
       aiWhy = x.why;
+      await addressOfHandle();
+      if (shouldStop()) return null;
+      if (no_website_only && biz.website) { saveCache(); return hasSite(); }
     }
   }
 

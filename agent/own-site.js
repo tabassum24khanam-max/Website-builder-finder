@@ -308,17 +308,17 @@ async function loadPage(url) {
 }
 
 // → { confirmed: url|null, possible: url|null, unsure: some address could not be looked up }
-async function guessSite(biz, where, log = () => {}, { load = loadPage, exists = hostExists } = {}) {
-  const hosts = guessHosts(biz, where);
-  if (!hosts.length) return { confirmed: null, possible: null };
+async function guessSite(biz, where, log = () => {}, { load = loadPage, exists = hostExists, hosts = guessHosts(biz, where) } = {}) {
+  if (!hosts.length) return { confirmed: null, possible: null, unsure: false };
   const there = await Promise.all(hosts.map(exists)), unsure = there.includes(null);
   // Nobody answered for some: the likeliest of those are simply tried.
   const live = [...hosts.filter((_, i) => there[i]), ...hosts.filter((_, i) => there[i] === null).slice(0, 3)].slice(0, 6);
-  const verdicts = live.map(() => null);
+  const verdicts = live.map(() => null); let silent = 0; // an address that did not answer may do so another day
   const look = async (host, i) => {
     const t = Date.now();
     // A server that does not answer at all will not answer on the old protocol either.
     const page = await load(`https://${host}/`) || (Date.now() - t < 4000 ? await load(`http://${host}/`) : null);
+    if (!page) silent++;
     verdicts[i] = await checkPage(page, biz, where, load);
   };
   // Done when one of them is theirs, when all are read, or after twelve seconds with what is known by then.
@@ -330,7 +330,13 @@ async function guessSite(biz, where, log = () => {}, { load = loadPage, exists =
   const theirs = verdicts.findIndex(v => v && v.is === 'yes');
   if (theirs >= 0) { log(`🌐 Own website found: ${live[theirs]}`); return { confirmed: verdicts[theirs].url, possible: null, unsure: false }; }
   const maybe = verdicts.find(v => v && v.is === 'maybe');
-  return { confirmed: null, possible: maybe ? maybe.url : null, unsure };
+  return { confirmed: null, possible: maybe ? maybe.url : null, unsure: unsure || silent > 0 || verdicts.includes(null) };
+}
+
+// The addresses a social media name adds to those already tried: "@avindar_6" → avindar.net.
+function handleHosts(biz, where, handle) {
+  const tried = new Set(guessHosts(biz, where));
+  return guessHosts({ handle }, where).filter(h => !tried.has(h));
 }
 
 // ── A website some directory gives for the business ──────────────────────────
@@ -378,4 +384,4 @@ async function checkPage(page, biz, where, load = loadPage) {
   return { is, url };
 }
 
-module.exports = { queue, visibleText, findOwnSite, guessSite, listedSite, guessHosts, hostExists, whoseSite, checkPage, loadPage, candidateDomains, latinNameTokens, mentionsBusiness };
+module.exports = { queue, visibleText, findOwnSite, guessSite, listedSite, guessHosts, handleHosts, hostExists, whoseSite, checkPage, loadPage, candidateDomains, latinNameTokens, mentionsBusiness };
