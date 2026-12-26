@@ -484,7 +484,7 @@ function rememberBusiness(userId, category, cityLabel, biz, hadWebsite = false) 
 
 // ── Business cache (Efficient searches reuse recent lookups) ─────────────────
 const CACHE_MS = (parseInt(process.env.CACHE_DAYS, 10) > 0 ? parseInt(process.env.CACHE_DAYS, 10) : 30) * 864e5;
-const cacheKeyFor = (name, location, country) => `${nameKey(name)}|${areaKey(location)}|${areaKey(country)}`;
+const cacheKeyFor = (name, location, country) => `v2|${nameKey(name)}|${areaKey(location)}|${areaKey(country)}`;
 function getBusinessCache(name, location, country) {
   try {
     const r = db.prepare('SELECT data, fetched_at FROM business_cache WHERE cache_key = ?').get(cacheKeyFor(name, location, country));

@@ -17,7 +17,8 @@ const { findInstagram } = require('./instagram');
 const { findPhone: phoneAgentFind } = require('./phone-agent');
 const { aiEnrich } = require('./ai-enrich');
 const { findOwnSite } = require('./own-site');
-const { aiExtractContact } = require('./ai-extract');
+const { aiCheckBusiness } = require('./ai-extract');
+const { isNameless } = require('./identity');
 const { findTikTok, tiktokFromResults } = require('./tiktok');
 const { withTimeout, delay, getCountryCode, isTollFreeNumber, cleanUrl } = require('./util');
 const { q, rememberBusiness, nameKey, getBusinessCache, putBusinessCache } = require('../db');
@@ -70,7 +71,8 @@ async function runSearch(searchConfig, broadcast) {
   const mode = searchConfig.mode === 'efficient' ? 'efficient' : 'thorough';
   const ctx = meter.createContext({ searchId: searchConfig.id, mode, fresh: !!searchConfig.fresh, onChange: (cost) => broadcast({ type: 'search_cost', searchId: searchConfig.id, cost }) });
   try {
-    return await meter.runWith(ctx, () => runSearchInner(searchConfig, broadcast, ctx));
+    await meter.runWith(ctx, () => runSearchInner(searchConfig, broadcast, ctx));
+    return { aiFailed: !!ctx.aiTried && !ctx.aiAnswered };
   } finally {
     ctx.flush();
     try { q.saveSearchMeter.run({ id: searchConfig.id, ...ctx.meter }); } catch (_) {}
@@ -110,7 +112,7 @@ async function runSearchInner(searchConfig, broadcast, ctx) {
     let businesses;
     try {
       businesses = await Promise.race([
-        discover({ category, city: cityLabel, neighborhood, zip, country, lat, lng, radius_km, limit_count, log, excludeNames, shouldStop }),
+        discover({ category, city: cityLabel, neighborhood, zip, country, lat, lng, radius_km, limit_count, no_website_only, log, excludeNames, shouldStop }),
         stopWatcher.then(() => null), // null = "gave up waiting", not "found zero"
       ]);
     } finally {
@@ -209,7 +211,7 @@ async function runSearchInner(searchConfig, broadcast, ctx) {
 
 // ── Discovery with fallbacks ─────────────────────────────────────────────────
 
-async function discover({ category, city, neighborhood, zip, country, lat, lng, radius_km, limit_count, log, excludeNames, shouldStop = () => false }) {
+async function discover({ category, city, neighborhood, zip, country, lat, lng, radius_km, limit_count, no_website_only, log, excludeNames, shouldStop = () => false }) {
   const tag = b => b.map(x => ({ ...x, instagramHint: x.instagramHint || null, searchedCategory: x.searchedCategory || category }));
 
   // "Research this area" support: drop anything already found in an earlier
@@ -255,7 +257,7 @@ async function discover({ category, city, neighborhood, zip, country, lat, lng, 
   // 2. Serper /places — neighborhood in `q`, ll pin + locality filter (free path,
   //    but Google Maps phone/website are not available here).
   try {
-    const found = await findBusinessesSerper({ category, city, neighborhood, zip, country, lat, lng, radiusKm: radius_km || 10, limit: fetchLimit, log });
+    const found = await findBusinessesSerper({ category, city, neighborhood, zip, country, lat, lng, radiusKm: radius_km || 10, limit: fetchLimit, noWebsiteOnly: !!no_website_only, log });
     answered = true;
     const b = dropExcluded(found);
     if (b.length) return tag(b);
@@ -320,7 +322,8 @@ async function processBusiness(biz, { location, country, no_website_only, aiMode
   if (no_website_only && biz.website) { meter.addSkippedFree(); return hasSite(); }
 
   // 0b — Efficient mode reuses what we learned in the last 30 days (0 credits).
-  if (efficient) {
+  // Not with AI: it needs the search results themselves (they are remembered too, so still 0 credits).
+  if (efficient && !aiMode) {
     const c = getBusinessCache(biz.name, location, country);
     if (c) {
       fromCache = true; meter.addCacheHit();
@@ -382,20 +385,30 @@ async function processBusiness(biz, { location, country, no_website_only, aiMode
   }
   if (shouldStop()) return null;
 
+  // 2b — AI deep research: one small AI request reads the results and checks everything found.
+  let aiWhy = '';
+  if (aiMode && (biz._results || []).length) {
+    log('🤖 AI is checking this business…');
+    const x = await withTimeout(aiCheckBusiness({ name: biz.name, category: biz.category, address: biz.address, city: location, country, phone: biz.phone, instagram: ig.handle, tiktok: tiktok.handle, results: biz._results }, log), 25000, null);
+    if (shouldStop()) return null;
+    if (x) {
+      if (x.big) { log('🤖 A big brand, not a small business'); return { skip: true, reason: 'the AI says it is a big brand or chain' }; }
+      if (x.website && !biz.website) { biz.website = x.website; if (no_website_only) { saveCache(); return hasSite(); } }
+      if (biz.phone && !x.phoneOk && last9(biz.phone) !== listed) { log(`🤖 ${biz.phone} belongs to somebody else`); biz.phone = null; ig.phoneFromBio = null; }
+      if (x.phone && (!biz.phone || (isTollFreeNumber(biz.phone, getCountryCode(country)) && !isTollFreeNumber(x.phone, getCountryCode(country))))) { biz.phone = x.phone; log(`📞 ${x.phone}`); }
+      if (ig.handle && !x.instagramOk) { log(`🤖 @${ig.handle} is somebody else`); ig = { ...ig, handle: null, url: null, followers: null, posts: null, bio: null, phoneFromBio: null, emailFromBio: null }; }
+      if (x.instagram && !ig.handle) { ig.handle = x.instagram; ig.url = `https://www.instagram.com/${x.instagram}/`; log(`📸 @${x.instagram}`); }
+      if (tiktok.handle && !x.tiktokOk) tiktok = { handle: null, url: null };
+      if (x.tiktok && !tiktok.handle) tiktok = { handle: x.tiktok, url: `https://www.tiktok.com/@${x.tiktok}` };
+      aiWhy = x.why;
+    }
+  }
+
   // 3 — phone.
   const isTollFree = biz.phone && isTollFreeNumber(biz.phone, getCountryCode(country));
   const needPhone = !biz.phone || isTollFree;
   if (efficient) {
-    // ONE small AI request that reads the results already fetched (AI ticked only);
-    // without AI: nothing more is spent. Cached misses are not retried.
-    if (aiMode && needPhone && !fromCache && (biz._results || []).length) {
-      log('🧾 AI reading the lookup results for a phone…');
-      const x = await withTimeout(aiExtractContact({ name: biz.name, city: location, country, results: biz._results }, log), 25000, null);
-      if (x) {
-        if (x.phone && !biz.phoneFromMaps) { biz.phone = x.phone; log(`📞 ${x.phone}`); }
-        if (x.instagram && !ig.handle) { ig.handle = x.instagram; ig.url = `https://www.instagram.com/${x.instagram}/`; log(`📸 @${x.instagram}`); }
-      }
-    }
+    // Nothing more is spent. Cached misses are not retried.
   } else if (aiMode && needPhone) {
     // Thorough + AI: the multi-step research agent, only for a missing phone.
     log('🤖 AI deep research for the missing phone…');
@@ -460,9 +473,13 @@ async function processBusiness(biz, { location, country, no_website_only, aiMode
   // 7 — simple, free score: no website + reachable = hottest lead.
   // A number read off some other page may belong to another business.
   const phoneSource = !phone ? null : listed && last9(phone) === listed ? 'listing' : 'web';
-  const aiScore = hasWebsite ? 4 : (phone ? (phoneSource === 'listing' ? 9 : 6) : (ig.handle || tiktok.handle ? 7 : 6));
+  const area = [location, country, biz.address].filter(Boolean).join(' ');
+  const callCentre = !!phone && isTollFreeNumber(phone, getCountryCode(country)); // a 9200 line: a bigger company, and WhatsApp cannot reach it
+  const nameless = !aiWhy && !hasWebsite && isNameless(biz.name, area);
+  const aiScore = hasWebsite ? 4 : callCentre || nameless ? 5 : (phone ? (phoneSource === 'listing' ? 9 : 6) : (ig.handle || tiktok.handle ? 7 : 6));
   const marketingScore = (ig.handle ? (ig.followers && ig.followers > 5000 ? 6 : 4) : 0) + (tiktok.handle ? 3 : 0) || 2;
-  const bits = [hasWebsite ? 'Already has a website' : 'No website — prime candidate to build one'];
+  const bits = [aiWhy || (hasWebsite ? 'Already has a website' : nameless ? 'No website found, but the name is too general to be sure. Look at Google first' : 'No website — prime candidate to build one')];
+  if (callCentre) bits.push('it uses a call-centre number, so it may be a bigger company');
   if (phone) bits.push(phoneSource === 'listing' ? 'phone number is on its Google listing' : 'phone number came from another page, so check it first');
   if (ig.handle) bits.push(`on Instagram${ig.followers ? ` (${ig.followers.toLocaleString()} followers)` : ''}`);
   if (tiktok.handle) bits.push('on TikTok');

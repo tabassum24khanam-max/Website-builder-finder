@@ -507,3 +507,13 @@ The app is now mainly the owner's own tool, run by Claude through a custom conne
 - **Barbers and salons:** `isOtherSalon` in `agent/categories.js` keeps beauty salons out of a barber search and barbers out of "Salons", unless Google's label or the name says both. "Hair salon" keeps everything.
 - **Colours:** links are amber, and `--text-muted` is the darkest grey that can still be read on the dark background. Do not go darker.
 - Promise only what a search really gives: phone numbers, plus Instagram and TikTok when found. Emails are rare.
+
+### What a normal search does and what AI adds (26 December 2026)
+
+A comparison on the live site showed KFC written in Arabic, strangers' phone numbers and wrong Instagrams in searches without AI, and 2 or 3 results when 6 were asked for.
+
+- **Every search (free too):** `agent/identity.js` decides if a web page is about THIS business. A phone or Instagram is only taken from such a page, never a call-centre number from an unknown page. Better none than a stranger's.
+- **Big brands:** `GLOBAL_AR` in `agent/chains.js` holds the Arabic names. OpenStreetMap places marked as a brand are dropped.
+- **Short lists:** places that already show a website on Google Maps no longer use up the list (`useful` in `agent/serper-places.js`).
+- **AI deep research (paid):** `aiCheckBusiness` in `agent/ai-extract.js` sends one small request per business and removes big brands, wrong numbers and businesses that do have a website, then writes one line about each. Before, AI was only used when a phone number was missing. If the AI never answers, the customer gets the AI search back.
+- **DeepSeek thinking is switched off** in `agent/ai-client.js`. V4 has it on by default, and it used up the short answer limits.

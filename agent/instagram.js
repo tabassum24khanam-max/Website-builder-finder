@@ -6,6 +6,7 @@ const {
   serper, httpGet, verifyHandle, parseFollowers, parsePosts,
   bestPhone, extractEmail, normalizePhone, getCountryCode, cleanSearchName,
 } = require('./util');
+const { isAbout } = require('./identity');
 
 async function findInstagram({ name, city, country, websiteUrl, hint, noSearch = false }, log) {
   const result = {
@@ -78,34 +79,6 @@ async function findInstagram({ name, city, country, websiteUrl, hint, noSearch =
 
 const IG_RESERVED = new Set(['p', 'reel', 'reels', 'tv', 'stories', 'explore', 'accounts', 'about', 'help', 'legal', 'press', 'api', 'blog', 'developers', 'privacy', 'safety', 'support', 'directory', 'challenge', 'popular', 'web', 'emails', 'session']);
 
-// Generic words that don't identify a specific business (so they can't be used
-// to confirm a handle for a non-Latin / short name).
-const IG_STOPWORDS = new Set([
-  'coffee', 'cafe', 'cafes', 'café', 'roastery', 'roasters', 'roaster', 'specialty',
-  'speciality', 'espresso', 'tea', 'restaurant', 'shop', 'bar', 'house', 'the', 'and',
-  'co', 'company', 'riyadh', 'jeddah', 'saudi', 'arabia', 'sa',
-  // industry + geo generics — a match on these proves NOTHING about identity
-  // (the "Lavi Nails" → @novanailsmadison bug: "nails" matched a different salon)
-  'nails', 'nail', 'salon', 'salons', 'studio', 'hair', 'beauty', 'barber', 'barbershop',
-  'lash', 'lashes', 'brows', 'dental', 'dentist', 'dentistry', 'clinic', 'medical', 'doctor',
-  'pizza', 'pizzeria', 'grill', 'kitchen', 'bakery', 'deli', 'eatery', 'diner', 'lounge',
-  'city', 'jersey', 'york', 'downtown', 'street', 'avenue', 'group', 'center', 'centre',
-  'قهوة', 'مقهى', 'كافيه', 'كوفي', 'مختصة', 'مختص', 'محمصة', 'شاي', 'مطعم', 'الرياض', 'جدة', 'السعودية', 'حي', 'روست',
-]);
-
-// Distinctive (brand-identifying) tokens of a name: drops generic words; keeps
-// Arabic tokens ≥3 chars and Latin tokens ≥4 chars.
-function distinctiveTokens(name) {
-  return (name || '').split(/[\s|/()،,.\-]+/).map(w => w.trim()).filter(w => {
-    if (!w || IG_STOPWORDS.has(w.toLowerCase())) return false;
-    return /[^\x00-\x7F]/.test(w) ? w.length >= 3 : w.length >= 4;
-  });
-}
-function nameTokenInText(name, text) {
-  if (!text) return false;
-  return distinctiveTokens(name).some(w => text.includes(w));
-}
-
 async function searchInstagram(name, city, country, log) {
   const loc = [city, country].filter(Boolean).join(' ');
   // A NATURAL query ("Name City instagram") returns the actual profile; a
@@ -117,13 +90,13 @@ async function searchInstagram(name, city, country, log) {
     `${cleanSearchName(name) || name} ${city || ''} instagram profile`.replace(/\s+/g, ' ').trim(),
   ];
   for (const q of queries) {
-    const found = await searchInstagramOnce(q, name, country, log).catch(() => null);
+    const found = await searchInstagramOnce(q, name, city, country, log).catch(() => null);
     if (found) return found;
   }
   return null;
 }
 
-async function searchInstagramOnce(q, name, country, log) {
+async function searchInstagramOnce(q, name, city, country, log) {
   const data = await serper('/search', {
     q, gl: getCountryCode(country), hl: 'en', num: 10,
   }, process.env.SERPER_API_KEY, 10000);
@@ -148,7 +121,7 @@ async function searchInstagramOnce(q, name, country, log) {
     // names it let a reviewer's/influencer's post that merely mentions the
     // business (and its phone number) be attributed to the business.
     const hasLatinCore = (String(name).match(/[a-z]/gi) || []).length >= 3;
-    if (!verifyHandle(handle, name) && (hasLatinCore || !nameTokenInText(name, snippet))) continue;
+    if (!verifyHandle(handle, name) && (hasLatinCore || !isAbout(name, snippet, [city, country].filter(Boolean).join(' ')))) continue;
     log(`📸 Verified Instagram: @${handle}`);
     return {
       handle,

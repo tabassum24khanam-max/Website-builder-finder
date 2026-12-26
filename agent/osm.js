@@ -206,7 +206,8 @@ async function findBusinessesOSM({ category, location, country, lat, lng, radius
 }
 
 function parseElements(data, category, limit, log, centerLat, centerLng) {
-  const elements = (data.elements || []).filter(el => el.tags?.name);
+  // "brand:wikidata" is how OpenStreetMap marks chains (KFC, Kudu, ...).
+  const elements = (data.elements || []).filter(el => el.tags?.name && !el.tags['brand:wikidata']);
   log(`📊 Found ${elements.length} named businesses on OpenStreetMap`);
 
   // Overpass `qt` output is quadtile order, NOT nearest-first — slicing it raw
@@ -263,7 +264,7 @@ function parseElements(data, category, limit, log, centerLat, centerLng) {
 }
 
 function prettyCategory(t) {
-  if (t.cuisine) return t.cuisine + (t.amenity ? ' ' + t.amenity : '');
+  if (t.cuisine) { const c = t.cuisine.split(';')[0].replace(/_/g, ' ').trim() + (t.amenity ? ' ' + t.amenity.replace(/_/g, ' ') : ''); return c[0].toUpperCase() + c.slice(1); }
   // 'yes' (office=yes, shop=yes) is not a category — fall back to the searched one.
   return [t.amenity, t.shop, t.tourism, t.office, t.leisure, t.craft].find(v => v && v !== 'yes' && v !== 'no') || null;
 }

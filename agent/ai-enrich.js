@@ -194,6 +194,7 @@ When finished, reply with ONLY this JSON (no prose):
       if (m) {
         try {
           const j = JSON.parse(m[0]);
+          if (!j.phone) store.phones = []; // it read the pages and none of the numbers was theirs
           // phone — accept only if valid shape AND actually seen in something read
           if (j.phone) {
             const ph = bestPhone(String(j.phone));

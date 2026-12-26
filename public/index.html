@@ -1896,7 +1896,7 @@
 
         <div class="form-group" style="margin-bottom:16px;">
           <label class="form-label">AI deep research</label>
-            <label id="ai-mode-label" style="display:flex;align-items:center;gap:8px;padding:10px 12px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);cursor:pointer;font-size:13px;" title="AI Search runs one lookup per business. AI Deep Research sends an agent to visit each business's site, Instagram, delivery & directory pages like a human — slower and uses more AI, but more thorough.">
+            <label id="ai-mode-label" style="display:flex;align-items:center;gap:8px;padding:10px 12px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);cursor:pointer;font-size:13px;" title="Without AI the app finds the businesses and checks them with simple rules. With AI deep research, an AI also reads what Google says about each one and removes big brands, wrong numbers and businesses that already have a website.">
               <input type="checkbox" id="ai-mode" onchange="updateAiModeName()" style="accent-color:var(--amber);width:16px;height:16px;cursor:pointer;">
               <span>🤖 <span id="ai-mode-name">AI Search</span> <span id="ai-mode-usage" style="color:var(--text-dim)"></span></span>
             </label>
@@ -4433,7 +4433,7 @@ function loadOwnerAudit() {
   }).catch(() => {});
 }
 
-const AI_FEATURE_LABELS = { 'extract': '🧾 Reading lookup results', 'phone-hunt': '📞 Phone hunting', 'deep-research': '🤖 AI Deep Research', 'query-variants': '🧠 Search wording', other: 'Other' };
+const AI_FEATURE_LABELS = { 'extract': '🧾 Checking each business', 'phone-hunt': '📞 Phone hunting', 'deep-research': '🤖 AI Deep Research', 'query-variants': '🧠 Search wording', other: 'Other' };
 // The private Claude connection: its address, and who is connected.
 async function loadOwnerClaude() {
   const el = document.getElementById('owner-claude');
@@ -5663,7 +5663,7 @@ function renderLandingDemo() {
 const LANDING_FAQS = [
   { q: 'Do I need to sign up to try it?', a: 'No. Press "Try 5 searches free" and start. Add an email and password later if you want to keep your list.' },
   { q: 'What counts as one search?', a: 'One category + location + radius combination. Each time you tap "Re-search" or "Find more" it runs a new scan of the area (skipping businesses you already have) and uses one search from your plan.' },
-  { q: 'What is AI Deep Research?', a: 'A slower, more careful search. The AI opens each business\'s pages and looks for phone numbers and social profiles that a normal search can miss. It is part of Starter and Pro.' },
+  { q: 'What is AI Deep Research?', a: 'Every search finds businesses and checks them with simple rules. With AI deep research, an AI also reads what Google says about each one. It removes big brands, wrong numbers and businesses that already have a website, and writes one line about each. It is part of Starter and Pro.' },
   { q: 'Can I cancel anytime?', a: 'Yes. Subscriptions are billed monthly via PayPal and can be cancelled anytime from the pricing page. You keep your plan until the end of the period you already paid for, and you are never charged again.' },
   { q: 'What if I want a refund?', a: 'Yes — email us within 7 days of your first payment for a full refund, no questions asked. Renewals can be refunded within 48 hours if you have not used that month\'s searches. Full details are on our <a href="/refunds" target="_blank">refund policy</a> page.' },
   { q: 'What happens to my guest data if I sign up later?', a: '"Save my leads" upgrades your current guest session into a real login in place — same searches, same history, same account. Nothing is lost.' },

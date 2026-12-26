@@ -16,6 +16,7 @@ const {
   whatsappPhoneFromUrl, arabicNameTokens,
 } = require('./util');
 const { geocodeBest } = require('./osm');
+const { isAbout } = require('./identity');
 const { isOffCategory, isOtherSalon } = require('./categories');
 
 // ── Chain / franchise / SEO-spam fast filter ─────────────────────────────────
@@ -126,7 +127,7 @@ async function serperGeocode(query, gl, apiKey, log, anchor = 'cafe') {
 
 // ── Step 1: discover businesses ──────────────────────────────────────────────
 
-async function findBusinessesSerper({ category, city, neighborhood, zip, country, lat, lng, radiusKm = 10, limit = 20, log }) {
+async function findBusinessesSerper({ category, city, neighborhood, zip, country, lat, lng, radiusKm = 10, limit = 20, noWebsiteOnly = false, log }) {
   const apiKey = process.env.SERPER_API_KEY;
   if (!apiKey) throw new Error('SERPER_API_KEY not set');
   const gl = getCountryCode(country);
@@ -224,6 +225,12 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
   // Efficient: fewer candidates (every candidate later costs a lookup) and at most 2 pages per query.
   const hardCap = EFF ? Math.min(limit * 2, limit > 20 ? 80 : 40) : Math.min(limit * 3, limit > 20 ? 150 : 60); // over-fetch; enrichment will drop some
   const MAX_PAGES = EFF ? 2 : 4;
+  // Places whose own listing shows a website are no use when only businesses without
+  // one are wanted, nor are places outside the circle. They used to fill the list, so
+  // a search for 6 came back with 2.
+  const useful = c => !(noWebsiteOnly && c.biz.website) && !(center && precision === 'precise' && typeof c.biz.lat === 'number'
+    && haversineKm(center.lat, center.lng, c.biz.lat, c.biz.lng) > (radiusKm || 5));
+  const enough = () => candidates.filter(useful).length >= hardCap;
 
   // Shared collector: dedup, chain/map-label filters, candidate shape. The
   // locality filter is applied ONCE at the end against a centre we trust — so
@@ -321,7 +328,7 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
       ? [['17z', 1, term], ['16z', 1, arTerm || term]]   // Efficient: 2 pans
       : [['17z', 1, term], ...(arTerm ? [['16z', 1, arTerm]] : []), ['16z', 1, term], ['16z', 2, term]];
     for (const [zoom, page, q] of pans) {
-      if (candidates.length >= hardCap) break;
+      if (enough()) break;
       try {
         // hl 'en' even for the Arabic phrase: bilingual places then come back
         // under the same title as in the English pans (no duplicate leads).
@@ -364,17 +371,17 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
     const alive = new Set(queries);
     for (let page = 1; page <= MAX_PAGES && alive.size; page++) {
       for (const q of queries) {
-        if (candidates.length >= hardCap) break;
+        if (enough()) break;
         if (!alive.has(q)) continue;
         if ((await fetchPage(q, page)) === 'stop') alive.delete(q);
       }
-      if (candidates.length >= hardCap) break;
+      if (enough()) break;
     }
   } else {
     for (const q of queries) {
-      if (candidates.length >= hardCap) break;
+      if (enough()) break;
       for (let page = 1; page <= MAX_PAGES; page++) {
-        if (candidates.length >= hardCap) break;
+        if (enough()) break;
         if ((await fetchPage(q, page)) === 'stop') break;
       }
     }
@@ -464,7 +471,10 @@ async function findBusinessesSerper({ category, city, neighborhood, zip, country
 
   // Closest first = most relevant to the searched locality.
   kept.sort((a, b) => a.dist - b.dist);
-  const businesses = kept.slice(0, hardCap).map(c => c.biz);
+  const open = noWebsiteOnly ? kept.filter(c => !c.biz.website) : kept;
+  if (open.length < kept.length) log(`🌐 ${kept.length - open.length} nearby already show a website on Google Maps`);
+  if (!open.length) return kept.slice(0, 1).map(c => c.biz); // looked, and all of them have one
+  const businesses = open.slice(0, hardCap).map(c => c.biz);
   log(`✅ ${businesses.length} results within the locality (closest first)`);
   return businesses;
 }
@@ -485,6 +495,26 @@ function arabicTitleMatch(name, title, link) {
     const depth = u.pathname.split('/').filter(Boolean).length;
     return depth <= 1 && !isSocialOrDirectory(link);
   } catch { return false; }
+}
+
+// Phone numbers in search results, only from pages about this business. Never a
+// call-centre line: on a page we do not know, that is somebody else's company.
+function phonesAbout(business, organic, areaText, cc) {
+  const out = [], nameCore = normalizeForMatch(business.name);
+  for (const r of organic || []) {
+    const text = `${r.title || ''} ${r.snippet || ''}`, raw = bestPhone(text);
+    if (!raw || isTollFreeNumber(raw, cc) || !isAbout(business.name, text, areaText)) continue;
+    let host = ''; try { host = new URL(r.link).hostname.replace(/[^a-z0-9]/gi, '').toLowerCase(); } catch {}
+    const ownSite = nameCore.length >= 4 && host.includes(nameCore.slice(0, 6));
+    out.push({ raw, weight: ownSite ? 3 : isAbout(business.name, r.title, areaText) ? 2 : 1 });
+  }
+  return out;
+}
+// Google's info box may be about a bigger namesake. Names in different scripts cannot be compared: trusted.
+function boxIsAbout(business, kg, areaText) {
+  const ar = s => /[\u0621-\u064a]/.test(s), la = s => /[a-z]{3}/i.test(s), t = String(kg.title || ''), n = String(business.name || '');
+  if (!t || !((ar(t) && ar(n)) || (la(t) && la(n)))) return true;
+  return isAbout(n, `${t} ${areaText}`, areaText) || isAbout(t, `${n} ${areaText}`, areaText);
 }
 
 // ── Step 2: enrich one business with a single /search ────────────────────────
@@ -517,10 +547,11 @@ async function enrichBusiness(business, location, country, log, opts = {}) {
   // "website" is actually a social link, harvest the handle instead of just
   // discarding it — it's first-party (Google's own knowledge panel for the
   // business), so it doesn't need the search-snippet name-verification below.
-  const kg = data.knowledgeGraph || {};
-  if (!business.phone && kg.website && whatsappPhoneFromUrl(kg.website)) business.phone = normalizePhone(whatsappPhoneFromUrl(kg.website));
+  const areaText = [location, country, business.address].filter(Boolean).join(' '), cc = getCountryCode(country);
+  const kg = data.knowledgeGraph || {}, kgOurs = boxIsAbout(business, kg, areaText);
+  if (kgOurs && !business.phone && kg.website && whatsappPhoneFromUrl(kg.website)) business.phone = normalizePhone(whatsappPhoneFromUrl(kg.website));
   if (kg.website && isSocialOrDirectory(kg.website)) {
-    if (!business.instagramHint) {
+    if (kgOurs && !business.instagramHint) {
       const social = extractSocialHandle(kg.website);
       if (social?.platform === 'instagram') business.instagramHint = { handle: social.handle, url: `https://www.instagram.com/${social.handle}/` };
       else if (social?.platform === 'tiktok' && !business.tiktokHint) business.tiktokHint = social.handle;
@@ -528,7 +559,7 @@ async function enrichBusiness(business, location, country, log, opts = {}) {
   } else if (!business.website && kg.website) {
     business.website = cleanUrl(kg.website);
   }
-  if (!business.address && kg.address) business.address = kg.address;
+  if (kgOurs && !business.address && kg.address) business.address = kg.address;
 
   const nameCore = normalizeForMatch(business.name);
   const organic = data.organic || [];
@@ -539,19 +570,12 @@ async function enrichBusiness(business, location, country, log, opts = {}) {
   // number recurs; the wrong toll-free appears once) — fixes the ON Cafe bug.
   const phoneCandidates = [];
   if (business.phone) phoneCandidates.push({ raw: business.phone, weight: business.phoneFromMaps ? 6 : 3 });
-  if (kg.phoneNumber) phoneCandidates.push({ raw: kg.phoneNumber, weight: 4 });
+  if (kgOurs && kg.phoneNumber) phoneCandidates.push({ raw: kg.phoneNumber, weight: 4 });
+  phoneCandidates.push(...phonesAbout(business, organic, areaText, cc));
 
   for (const r of organic) {
     const link = r.link || '';
     const snippet = `${r.title || ''} ${r.snippet || ''}`;
-
-    const ph = bestPhone(snippet);
-    if (ph) {
-      // weight the business's own site / a real directory higher than noise
-      let host = ''; try { host = new URL(link).hostname.replace(/^www\./, ''); } catch {}
-      const ownSite = nameCore && host.replace(/[^a-z0-9]/gi, '').toLowerCase().includes(nameCore.slice(0, Math.min(6, nameCore.length)));
-      phoneCandidates.push({ raw: ph, weight: ownSite ? 3 : 1 });
-    }
 
     // Instagram — check URL path first, then the title/snippet "(@handle)" form
     // (Google often indexes a reel, where the handle is only in the title).
@@ -560,7 +584,9 @@ async function enrichBusiness(business, location, country, log, opts = {}) {
       const um = link.match(/instagram\.com\/([A-Za-z0-9._]{2,30})\/?/i);
       if (um && !IG_RESERVED.has(um[1].toLowerCase())) { h = um[1]; u = `https://www.instagram.com/${um[1]}/`; }
       if (!h) { const tm = snippet.match(/\(@([A-Za-z0-9._]{2,30})\)/); if (tm) { h = tm[1]; u = `https://www.instagram.com/${tm[1]}/`; } }
-      if (h && verifyHandle(h, business.name) && !isChain(h)) {
+      // An Arabic-only name cannot be compared with a handle, so there the result's own words decide.
+      const ours = h && (verifyHandle(h, business.name) || (!/[a-z]{3}/i.test(business.name) && isAbout(business.name, snippet, areaText)));
+      if (ours && !isChain(h)) {
         business.instagramHint = { handle: h, url: u, followers: parseFollowers(snippet), bio: snippet.slice(0, 300) };
         const bioPhone = bestPhone(snippet);
         if (bioPhone) phoneCandidates.push({ raw: bioPhone, weight: 2 }); // IG bio number is reliable
@@ -588,7 +614,6 @@ async function enrichBusiness(business, location, country, log, opts = {}) {
 
   // The number on the business's own listing stands. Other pages only decide
   // when the listing has none, or has a call-centre line.
-  const cc = getCountryCode(country);
   if (!business.phone || isTollFreeNumber(business.phone, cc) || !pickPhone([{ raw: business.phone }], cc)) {
     const consensus = pickPhone(phoneCandidates, cc);
     if (consensus) business.phone = consensus;
@@ -617,11 +642,12 @@ async function backfillWebsitePhone(business, city, country, log) {
   let data;
   try { data = await serper('/search', { q, gl: cc, hl: 'en', num: 9 }, apiKey, 9000); }
   catch { return business; }
-  const kg = data.knowledgeGraph || {};
+  const areaText = [city, country, business.address].filter(Boolean).join(' ');
+  const kg = data.knowledgeGraph || {}, kgOurs = boxIsAbout(business, kg, areaText);
   const organic = data.organic || [];
   business._results = (business._results || []).concat(organic.map(r => ({ title: r.title, snippet: r.snippet, link: r.link })));
 
-  if (kg.website && isSocialOrDirectory(kg.website) && !business.instagramHint) {
+  if (kgOurs && kg.website && isSocialOrDirectory(kg.website) && !business.instagramHint) {
     const social = extractSocialHandle(kg.website);
     if (social?.platform === 'instagram') business.instagramHint = { handle: social.handle, url: `https://www.instagram.com/${social.handle}/` };
     else if (social?.platform === 'tiktok' && !business.tiktokHint) business.tiktokHint = social.handle;
@@ -651,8 +677,8 @@ async function backfillWebsitePhone(business, city, country, log) {
 
   if (!business.phone) {
     const cands = [];
-    if (kg.phoneNumber) cands.push({ raw: kg.phoneNumber, weight: 4 });
-    for (const r of organic) { const ph = bestPhone(`${r.title || ''} ${r.snippet || ''}`); if (ph) cands.push({ raw: ph, weight: 1 }); }
+    if (kgOurs && kg.phoneNumber) cands.push({ raw: kg.phoneNumber, weight: 4 });
+    cands.push(...phonesAbout(business, organic, areaText, cc));
     const pick = pickPhone(cands, cc);
     if (pick) { business.phone = pick; log(`📞 Phone (backfill): ${pick}`); }
   }

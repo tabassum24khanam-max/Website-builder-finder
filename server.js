@@ -491,11 +491,14 @@ app.post('/api/searches', requireAuth, searchLimiter, (req, res, next) => { refr
   // nothing at all, must not cost the customer one of their searches. runSearch
   // reports failures by setting status 'error' rather than throwing, so check
   // afterwards.
-  const refundIfFailed = () => {
+  const refundIfFailed = (run) => {
     const done = q.getSearch.get(searchId);
     if (done && (done.status === 'error' || (done.status === 'done' && !done.leads_found))) {
       q.refundSearchUsage.run(req.user.id);
       if (aiModeAllowed && !isOwnerUser) q.refundAIUsage.run(req.user.id);
+    } else if (run && run.aiFailed) { // no key, no money on it, or no answer: the results came without the AI check
+      if (!isOwnerUser) q.refundAIUsage.run(req.user.id);
+      userBroadcast({ type: 'agent_log', searchId, level: 'warn', message: '⚠️ The AI did not answer, so these results are not AI-checked. This AI search was not counted.' });
     }
   };
   runSearch(search, userBroadcast).then(refundIfFailed).catch(err => {

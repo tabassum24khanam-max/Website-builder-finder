@@ -183,12 +183,8 @@ After your research, output ONLY the phone number you saw, or NOT_FOUND. No othe
         );
         // Remember the digits we actually read, to corroborate the final answer.
         seenDigits += (result || '').replace(/\D/g, '');
-        // harvest phone candidates from tool output (country-shape validated, so
-        // CR/VAT/ID numbers on a page don't masquerade as a phone)
-        const phones = (result || '').match(/\+?\d[\d\s().\-]{6,18}\d/g) || [];
-        for (const p of phones) {
-          if (isValidPhone(p, cc)) candidates.push({ raw: p, weight: 1 });
-        }
+        // Only the answer counts. Taking any number off the pages gave businesses
+        // a stranger's number after the agent had said NOT_FOUND.
       } catch (e) { result = `Error: ${e.message}`; }
       messages.push({ role: 'tool', tool_call_id: tc.id, content: (result || '').slice(0, 4000) });
     }

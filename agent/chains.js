@@ -32,6 +32,15 @@ const GLOBAL = [
   'chillis', 'steak n shake', 'sonic drive',
 ];
 
+// The same brands as Google and OpenStreetMap write them in Arabic. Matched as whole
+// words (see AR_RE), so "البيك" does not hit "البيكر".
+const GLOBAL_AR = [
+  'كنتاكي', 'ماكدونالدز', 'ماكدونالد', 'ستاربكس', 'ستار بكس', 'برجر كنج', 'برقر كنج', 'بيتزا هت', 'دومينوز', 'دومينوز بيتزا', 'صب واي', 'صبواي',
+  'هرفي', 'البيك', 'كودو', 'هارديز', 'دانكن', 'دانكن دونتس', 'باسكن روبنز', 'بابا جونز', 'ليتل سيزرز', 'بوبايز', 'تكساس تشيكن', 'شاورمر', 'مايسترو بيتزا',
+  'كوستا كوفي', 'تيم هورتنز', 'كاريبو كوفي', 'هاف مليون', 'كرسبي كريم', 'كريسبي كريم', 'سينابون', 'بارنز', 'بارنيز', 'د كيف', 'دكتور كيف', 'فايف جايز', 'شيك شاك',
+  'وقت اللياقة', 'بودي ماسترز', 'جولدز جيم', 'صيدلية النهدي', 'صيدليات النهدي', 'صيدلية الدواء', 'صيدليات الدواء',
+];
+
 const BY_CATEGORY = [
   { categories: ["Contracting Companies", "Engineering Contracting", "Architecture Firms", "Interior Design"], names: [
     'saudi binladin', 'binladin group', 'bin laden group', 'مجموعة بن لادن', 'nesma & partners', 'nesma and partners',
@@ -165,6 +174,8 @@ const BY_CATEGORY = [
 const escRe = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const toRe = (c) => new RegExp("(?:^|[^a-z0-9])" + escRe(c) + "(?:'?s)?(?![a-z0-9])", 'i');
 const GLOBAL_RES = GLOBAL.map(toRe);
+const { plain } = require('./identity');
+const AR_RE = new RegExp('(?:^|[^\\u0621-\\u064a])(?:و|ال)?(?:' + GLOBAL_AR.map(n => plain(n)).sort((a, b) => b.length - a.length).join('|') + ')(?![\\u0621-\\u064a])');
 const CAT_RES = new Map(); // category key -> regexes
 for (const g of BY_CATEGORY) for (const cat of g.categories) {
   const list = CAT_RES.get(cat) || [];
@@ -176,7 +187,7 @@ for (const g of BY_CATEGORY) for (const cat of g.categories) {
 // the global list applies.
 function isChain(name, category) {
   const lower = String(name || '').toLowerCase();
-  if (GLOBAL_RES.some(re => re.test(lower))) return true;
+  if (GLOBAL_RES.some(re => re.test(lower)) || AR_RE.test(plain(name))) return true;
   if (category) {
     const key = require('./categories').resolveCategoryKey(category);
     const res = key && CAT_RES.get(key);

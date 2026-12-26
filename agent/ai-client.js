@@ -60,6 +60,9 @@ function instrument(client, provider, feature) {
       // in-flight one is aborted the moment Stop is pressed.
       if (ctx && ctx.cancelled()) throw new Error('cancelled');
       try {
+        // DeepSeek V4 "thinks" unless told not to. The thinking is paid for and used up
+        // the short answer limits set here, so the answer itself came back empty.
+        if (provider === 'deepseek') args = { ...args, thinking: { type: 'disabled' } };
         resp = await client.chat.completions.create(args, ctx ? { ...(opts || {}), signal: ctx.ac.signal } : opts);
       } catch (e) {
         // Aborted mid-flight (Stop / target reached): it was sent, so it is counted
