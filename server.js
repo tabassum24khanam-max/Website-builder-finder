@@ -233,7 +233,13 @@ app.get('/api/health', (req, res) => {
 app.get('/api/resolve-location', requireAuth, locateLimits, async (req, res) => {
   try {
     const { resolveLocation } = require('./agent/locate');
-    const r = await resolveLocation({ q: req.query.q, city: req.query.city, country: req.query.country });
+    // An address OpenStreetMap does not know costs a search credit: it counts like a search does.
+    const meter = require('./agent/meter'), limit = isOwner(req.user) ? null : checkQuota(req.user).tier.costSteps;
+    const ctx = meter.createContext({
+      onSpend: usd => q.addSearchCost.run({ user_id: req.user.id, usd }),
+      spent: () => (q.getSearchCost.get(req.user.id) || {}).usd || 0, stop: limit ? limit.ai : Infinity,
+    });
+    const r = await meter.runWith(ctx, () => resolveLocation({ q: req.query.q, city: req.query.city, country: req.query.country }));
     if (!r) return res.status(404).json({ error: 'Could not read a location from that link or code.' });
     // Reverse-geocode the point so the UI can fill City/Street/Zip to match the
     // pin — otherwise the form fields stay stale and (worse) the search queries
@@ -451,7 +457,7 @@ app.post('/api/searches', requireAuth, searchLimiter, (req, res, next) => { refr
   // Safety limit: a customer who has cost a good part of what they pay gets a cheaper style.
   const style = isOwnerUser ? { mode, saver: false }
     : free && q.countFreeCreditsToday.get((q.getUserByEmail.get(ownerEmail() || '') || {}).id || '').n >= FREE_CREDITS_PER_DAY ? { mode: 'efficient', saver: true }
-      : searchStyle({ price: quota.tier.price, spent: sub.period_cost, mode, ai: aiModeAllowed });
+      : searchStyle({ tier: quota.tier, spent: sub.period_cost, mode, ai: aiModeAllowed });
   q.setSearchMode.run({ id: searchId, mode: style.mode });
   const search = q.getSearch.get(searchId);
 
@@ -462,6 +468,7 @@ app.post('/api/searches', requireAuth, searchLimiter, (req, res, next) => { refr
   search.aiMode = aiModeAllowed;
   search.mode = style.mode;
   search.saver = style.saver;
+  Object.assign(search, { stopAt: style.stop, mostAt: style.most }); // US dollars, see searchStyle
   search.fresh = fresh && !style.saver;
   search.excludeNames = Array.isArray(exclude_names) ? exclude_names.filter(n => typeof n === 'string' && n.trim()).slice(0, 500) : [];
 

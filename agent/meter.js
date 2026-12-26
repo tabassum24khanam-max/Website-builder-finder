@@ -18,12 +18,20 @@ function newMeter() {
 // mode: 'efficient' | 'thorough'. saver: only map views and what is free or remembered,
 // no paid look-up of single businesses (the safety limit, see db/tiers.js). ceiling: a
 // search that has used this many credits goes on as a saver, so none can run away.
-function createContext({ searchId, mode, onChange, fresh = false, saver = false, ceiling = Infinity }) {
+// onSpend(usd): called for every paid request. spent(): what this customer has cost this
+// month. From `stop` on a search may pay for its first map view only, from `most` on for nothing.
+function createContext({ searchId, mode, onChange, onSpend, spent = () => 0, stop = Infinity, most = Infinity, fresh = false, saver = false, ceiling = Infinity }) {
   const ac = new AbortController();
   let timer = null;
   const ctx = {
     searchId, mode: mode === 'efficient' ? 'efficient' : 'thorough', fresh: !!fresh, saver: !!saver, ceiling,
     meter: newMeter(), ac,
+    overLimit(path) {
+      if (stop === Infinity && most === Infinity) return false;
+      const s = spent();
+      return s >= most || (s >= stop && !(path === '/maps' && !this.meter.serperCredits));
+    },
+    spend(usd) { if (usd > 0 && onSpend) { try { onSpend(usd); } catch (_) {} } },
     efficient() { return this.mode === 'efficient'; },
     cancelled() { return ac.signal.aborted; },
     cancel() { try { ac.abort(); } catch (_) {} },
@@ -45,8 +53,9 @@ const num = (v, d) => { const n = parseFloat(v); return Number.isFinite(n) && n 
 //   Serper: $1 per 1,000 credits on the smallest pack.
 //   DeepSeek flash: $0.15 per million tokens read, $0.60 written, double at busy hours: about $0.20 together.
 // Override with SERPER_PRICE_PER_CREDIT / AI_PRICE_PER_M_TOKENS.
+const creditPrice = () => num(process.env.SERPER_PRICE_PER_CREDIT, 0.001), tokenPrice = () => num(process.env.AI_PRICE_PER_M_TOKENS, 0.2);
 function costOf(m) {
-  const usd = m.serperCredits * num(process.env.SERPER_PRICE_PER_CREDIT, 0.001) + (m.aiTokens / 1e6) * num(process.env.AI_PRICE_PER_M_TOKENS, 0.2);
+  const usd = m.serperCredits * creditPrice() + (m.aiTokens / 1e6) * tokenPrice();
   return { ...m, usd: Math.round(usd * 10000) / 10000 };
 }
 
@@ -56,12 +65,12 @@ const runWith = (ctx, fn) => als.run(ctx, fn);
 function addSerper(credits, free) {
   const c = current(); if (!c) return;
   if (free) c.meter.freeSearches += 1;
-  else { c.meter.serperRequests += 1; c.meter.serperCredits += credits; }
+  else { c.meter.serperRequests += 1; c.meter.serperCredits += credits; c.spend(credits * creditPrice()); }
   c.touch();
 }
 function addAI(tokens) {
   const c = current(); if (!c) return;
-  c.meter.aiRequests += 1; c.meter.aiTokens += tokens || 0; c.touch();
+  c.meter.aiRequests += 1; c.meter.aiTokens += tokens || 0; c.spend((tokens || 0) / 1e6 * tokenPrice()); c.touch();
 }
 // A request answered from memory: 0 credits; `credits` = what it would have cost.
 function addMemoryHit(credits) { const c = current(); if (c) { c.meter.memoryHits += 1; c.meter.savedCredits += credits || 0; c.touch(); } }
@@ -69,7 +78,8 @@ const isFresh = () => { const c = current(); return !!(c && c.fresh); };
 function addCacheHit() { const c = current(); if (c) { c.meter.cacheHits += 1; c.touch(); } }
 function addSkippedFree() { const c = current(); if (c) { c.meter.skippedFree += 1; c.touch(); } }
 const isEfficient = () => { const c = current(); return !!(c && c.mode === 'efficient'); };
-const isSaver = () => { const c = current(); return !!(c && (c.saver || c.meter.serperCredits >= c.ceiling)); };
+const isSaver = () => { const c = current(); return !!(c && (c.saver || c.meter.serperCredits >= c.ceiling || c.overLimit())); };
+const isOverLimit = path => { const c = current(); return !!(c && c.overLimit(path)); };
 const isCancelled = () => { const c = current(); return !!(c && c.cancelled()); };
 
-module.exports = { createContext, current, runWith, addSerper, addAI, addCacheHit, addMemoryHit, isFresh, addSkippedFree, isEfficient, isSaver, isCancelled, costOf, newMeter };
+module.exports = { createContext, current, runWith, addSerper, addAI, addCacheHit, addMemoryHit, isFresh, addSkippedFree, isEfficient, isSaver, isOverLimit, isCancelled, costOf, newMeter };

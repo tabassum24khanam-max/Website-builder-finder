@@ -163,8 +163,8 @@ async function* scanBusinesses({ category, city, neighborhood, zip, country, lat
   const apiKey = process.env.SERPER_API_KEY;
   // No key, or no credit left on any of them: the free maps still find businesses.
   const { loadKeys, healthyKeys } = require('./serper-pool');
-  const broke = !(loadKeys().length ? healthyKeys().length : apiKey);
-  if (broke) log('🗺️ No search credit right now, so only the free maps are used', 'warn');
+  const noKey = !(loadKeys().length ? healthyKeys().length : apiKey), broke = () => noKey || meter.isOverLimit('/maps');
+  if (broke()) log('🗺️ No search credit right now, so only the free maps are used', 'warn');
   const gl = getCountryCode(country), efficient = meter.isEfficient();
   Object.assign(info, { seen: 0, withSite: 0, excluded: 0, answered: false });
   const openPlaces = require('./open-places');
@@ -282,7 +282,7 @@ async function* scanBusinesses({ category, city, neighborhood, zip, country, lat
   // "Al Rawdah" once matched a village 60 km away. Google localises the words well, so
   // the middle of its answers decides. A pin needs no such check.
   let asked = 0;
-  if (!(lat && lng) && !broke) {
+  if (!(lat && lng) && !noKey && !meter.isOverLimit()) {
     const places = await textPage(queries[0], 1); asked = 1;
     if (places && places.length) {
       const mid = { lat: median(places.map(p => p.latitude)), lng: median(places.map(p => p.longitude)) };
@@ -305,7 +305,7 @@ async function* scanBusinesses({ category, city, neighborhood, zip, country, lat
   let widest = 17; while (widest > 11 && viewKm(widest, at && at.lat) < keepKm * 1.8) widest--;
   const first = precision === 'precise' ? 17 : Math.max(14, widest);
   const views = [];
-  if (at && !anywhere && !broke) for (let zoom = first; zoom >= widest; zoom--) for (const q of arabic && zoom < 17 ? [arabic, term] : [term]) views.push({ zoom, q, page: 1 });
+  if (at && !anywhere && !broke()) for (let zoom = first; zoom >= widest; zoom--) for (const q of arabic && zoom < 17 ? [arabic, term] : [term]) views.push({ zoom, q, page: 1 });
   // A few views, then what is free, then (only when still short) more views. Remembered ones
   // cost nothing, so of the second lot only the paid ones count: "find more" walks through
   // everything already known and pays for what is new.
@@ -313,7 +313,7 @@ async function* scanBusinesses({ category, city, neighborhood, zip, country, lat
   const more = 2 + Math.floor(limit / 10) * (efficient ? 1 : 2), tight = () => thrifty || meter.isSaver();
   let viewed = 0, paid = 0, poor = 0;
   const look = async function* (enough) {
-    while (views.length && !enough() && poor < 2) {
+    while (views.length && !enough() && poor < 2 && !broke()) {
       const v = views.shift(); viewed++;
       const body = { q: v.q, hl: 'en', ll: `@${onGrid(at.lat, v.zoom)},${onGrid(at.lng, v.zoom)},${v.zoom}z` };
       if (v.page > 1) body.page = v.page;
@@ -376,7 +376,7 @@ async function* scanBusinesses({ category, city, neighborhood, zip, country, lat
 
   // ── Text queries: the last resort (a kind of business the map views do not know) ──
   for (const [q, page] of (efficient ? [[0, 1], [1, 1]] : [[0, 1], [1, 1], [2, 1], [0, 2], [1, 2]]).slice(asked)) {
-    if (!queries[q] || broke || tight()) continue;
+    if (!queries[q] || broke() || tight()) continue;
     const places = await textPage(queries[q], page);
     if (places && places.length) yield collect(places).good;
   }

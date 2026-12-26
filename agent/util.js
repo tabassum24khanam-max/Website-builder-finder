@@ -156,10 +156,11 @@ async function serper(path, body, apiKey, timeoutMs = 12000, opts = {}) {
   // When keys are configured, only HEALTHY ones are tried — if every one is
   // benched (out of credit), skip Serper entirely and use the free fallback
   // instead of hammering dead keys. A benched key is retried after 30 minutes.
-  const configured = loadKeys().length > 0;
-  const keysToTry = configured ? healthyKeys() : (apiKey ? [apiKey] : []);
+  // The same when this customer has reached the month's safety limit (searchStyle in db/tiers.js).
+  const configured = loadKeys().length > 0, overLimit = meter.isOverLimit(path);
+  const keysToTry = overLimit ? [] : configured ? healthyKeys() : (apiKey ? [apiKey] : []);
 
-  let lastErr = keysToTry.length ? null : new Error(configured ? 'all Serper keys are out of credit' : 'no serper key');
+  let lastErr = keysToTry.length ? null : new Error(overLimit ? 'monthly safety limit reached' : configured ? 'all Serper keys are out of credit' : 'no serper key');
   for (const key of keysToTry) {
     try {
       const out = await serperRaw(path, body, key, timeoutMs, ctx ? ctx.ac.signal : null);
@@ -179,7 +180,8 @@ async function serper(path, body, apiKey, timeoutMs = 12000, opts = {}) {
     }
   }
 
-  if (path === '/search') {
+  // (Not at a customer's safety limit: it answers one question at a time, a whole search would crawl.)
+  if (path === '/search' && !overLimit) {
     try {
       const { freeSearch } = require('./free-search'); // lazy: avoids require cycles
       const r = await freeSearch(String(body.q || ''), { num: body.num || 10 });

@@ -71,14 +71,16 @@ async function runSearch(searchConfig, broadcast) {
   const meter = require('./meter');
   const mode = searchConfig.mode === 'efficient' ? 'efficient' : 'thorough';
   const wanted = searchConfig.limit_count || 20, ceiling = mode === 'efficient' ? 8 + 2.5 * wanted : 12 + 5 * wanted; // about twice a normal search
-  const ctx = meter.createContext({ ceiling, searchId: searchConfig.id, mode, fresh: !!searchConfig.fresh, saver: !!searchConfig.saver, onChange: (cost) => broadcast({ type: 'search_cost', searchId: searchConfig.id, cost }) });
+  const ctx = meter.createContext({ ceiling, searchId: searchConfig.id, mode, fresh: !!searchConfig.fresh, saver: !!searchConfig.saver,
+    onSpend: usd => { if (searchConfig.user_id) q.addSearchCost.run({ user_id: searchConfig.user_id, usd }); }, // counted at once, so two searches side by side see each other
+    spent: () => (q.getSearchCost.get(searchConfig.user_id) || {}).usd || 0, stop: searchConfig.stopAt, most: searchConfig.mostAt,
+    onChange: (cost) => broadcast({ type: 'search_cost', searchId: searchConfig.id, cost }) });
   try {
     await meter.runWith(ctx, () => runSearchInner(searchConfig, broadcast, ctx));
     return { aiFailed: !!ctx.aiTried && !ctx.aiAnswered };
   } finally {
     ctx.flush();
     try { q.saveSearchMeter.run({ id: searchConfig.id, ...ctx.meter }); } catch (_) {}
-    try { if (searchConfig.user_id) q.addSearchCost.run({ user_id: searchConfig.user_id, usd: ctx.snapshot().usd }); } catch (_) {}
   }
 }
 
@@ -353,8 +355,9 @@ async function* findCandidates({ category, city, neighborhood, zip, country, lat
 // paid email lookups. The free checks are already done (see freeCheck).
 async function processBusiness(biz, { location, neighborhood, country, no_website_only, aiMode }, log, shouldStop) {
   const meter = require('./meter');
-  // tight: one look-up at most. saver: none at all (an AI search keeps its one, the AI reads it).
-  const efficient = meter.isEfficient(), tight = () => efficient || meter.isSaver(), saver = meter.isSaver() && !aiMode;
+  // tight: one look-up at most. saver: none at all (an AI search keeps its one, the AI reads
+  // it, until the customer's safety limit is reached).
+  const efficient = meter.isEfficient(), tight = () => efficient || meter.isSaver(), saver = meter.isSaver() && (!aiMode || meter.isOverLimit());
   let ig = { handle: null, followers: null, posts: null, postsPerMonth: null, lastPost: null, bio: null, phoneFromBio: null, emailFromBio: null, url: null };
   let tiktok = { handle: null, url: null };
   let possibleWebsite = biz.possibleWebsite || null;

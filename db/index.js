@@ -288,6 +288,7 @@ const q = {
     WHERE user_id = @user_id
   `),
 
+  getSearchCost: db.prepare('SELECT period_cost AS usd FROM subscriptions WHERE user_id = ?'),
   addSearchCost: db.prepare('UPDATE subscriptions SET period_cost = period_cost + @usd WHERE user_id = @user_id'),
 
   insertSearch: db.prepare(`

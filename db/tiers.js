@@ -25,6 +25,7 @@ const TIERS = {
   starter: {
     label: 'Starter',
     price: 9,
+    costSteps: { thorough: 3.5, efficient: 3.8, quick: 4, ai: 4.2, most: 4.45 },
     lifetimeSearches: null,
     monthlySearches: 60,
     maxRadiusKm: 20,
@@ -38,6 +39,7 @@ const TIERS = {
   pro: {
     label: 'Pro',
     price: 19.99,
+    costSteps: { thorough: 5, efficient: 6.8, quick: 7.6, ai: 9.2, most: 9.9 },
     lifetimeSearches: null,
     monthlySearches: 150,
     maxRadiusKm: 50,
@@ -63,19 +65,25 @@ function getTier(name) {
   return TIERS[name] || TIERS.free;
 }
 
-// ── Safety limit: no customer costs more than their plan brings in ───────────
-// Every search costs us search credits. Someone who uses up everything, every month, in the
-// most expensive style could cost more than they pay. Searches are never taken away: they
-// only get cheaper as the month's cost (subscriptions.period_cost) goes up.
-//   below 45% of the price   the style the customer chose
-//   below 70%                Efficient
-//   from there               quick checks only: the map, and what is free or remembered.
-//                            (An AI search still looks every business up, the AI needs something to read.)
-// What is left pays for PayPal's fee and the server.
-function searchStyle({ price, spent, mode, ai }) {
-  const share = price > 0 ? (spent || 0) / price : 0;
-  if (share < 0.45) return { mode, saver: false };
-  return { mode: 'efficient', saver: share >= 0.7 && !ai };
+// ── Safety limit: what a customer can cost us in a month, at most ────────────
+// Every search costs us search credits. `costSteps` of a plan are US dollars, compared with
+// what this month's searches have cost so far (subscriptions.period_cost). Searches are
+// never taken away, they only get cheaper:
+//   below `thorough`   the style the customer chose
+//   below `efficient`  Efficient
+//   below `quick`      quick checks: the map, and what is free or remembered
+//   from there on      one map view per search (3 credits), the rest is free or remembered
+// An AI search looks businesses up until `ai`, because the AI needs something to read. The
+// rest up to `most` is room for the AI itself and for those single map views. At `most`
+// not even they are paid for any more.
+// `stop` and `most` go along with the search and are checked before every single paid
+// request, so a long search, or two at the same time, cannot run past them.
+function searchStyle({ tier, spent, mode, ai }) {
+  const c = tier && tier.costSteps, s = spent || 0;
+  if (!c) return { mode, saver: false, stop: Infinity, most: Infinity };
+  const limits = { stop: ai ? c.ai : c.quick, most: c.most };
+  if (s < c.thorough) return { mode, saver: false, ...limits };
+  return { mode: 'efficient', saver: s >= (ai ? c.ai : c.efficient), ...limits };
 }
 
 module.exports = { TIERS, getTier, searchStyle, ALL_RADIUS_OPTIONS_KM, ALL_COUNT_OPTIONS, tierRequiredFor };
