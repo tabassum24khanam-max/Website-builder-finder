@@ -24,6 +24,7 @@ async function findInstagram({ name, city, country, websiteUrl, hint, noSearch =
     result.handle = hint.handle;
     result.url = hint.url || `https://www.instagram.com/${hint.handle}/`;
     result.followers = hint.followers || null;
+    result.posts = hint.posts || null;
     result.bio = hint.bio || null;
   }
 
@@ -54,7 +55,7 @@ async function findInstagram({ name, city, country, websiteUrl, hint, noSearch =
 
   // 4. Targeted search as a last resort (works keyless — serper() degrades to
   //    the free DDG/Bing engine when the key is missing or out of credits).
-  if (!result.handle && !noSearch) { // Efficient mode: no extra paid search — the lookup results were already mined
+  if (!result.handle && !noSearch) { // the app itself passes noSearch: its look-ups were already read for this
     try {
       const found = await searchInstagram(name, city, country, log);
       if (found) Object.assign(result, found);
@@ -100,8 +101,12 @@ async function searchInstagramOnce(q, name, city, country, log) {
   const data = await serper('/search', {
     q, gl: getCountryCode(country), hl: 'en', num: 10,
   }, process.env.SERPER_API_KEY, 10000);
+  return instagramFromResults(data.organic, name, city, country, log);
+}
 
-  for (const r of (data.organic || [])) {
+// Picks THIS business's Instagram out of search results already fetched (no request).
+function instagramFromResults(organic, name, city, country, log = () => {}) {
+  for (const r of (organic || [])) {
     const snippet = `${r.title || ''} ${r.snippet || ''}`;
 
     // Handle from the profile URL first, else the "Name (@handle) • Instagram" form.
@@ -134,4 +139,4 @@ async function searchInstagramOnce(q, name, city, country, log) {
   return null;
 }
 
-module.exports = { findInstagram };
+module.exports = { findInstagram, instagramFromResults };

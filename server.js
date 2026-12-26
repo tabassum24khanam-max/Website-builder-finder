@@ -13,7 +13,7 @@ const cookie = require('cookie');
 const cookieSignature = require('cookie-signature');
 
 const { q, db, dataDir, previouslySeenNames, sweepStaleSearches } = require('./db');
-const { getTier } = require('./db/tiers');
+const { getTier, searchStyle } = require('./db/tiers');
 const SqliteSessionStore = require('./db/session-store');
 const authRouter = require('./routes/auth');
 const billingRouter = require('./routes/billing');
@@ -42,6 +42,12 @@ process.on('unhandledRejection', (reason) => {
   console.error('⚠️  Unhandled promise rejection (server stayed up; one request likely failed):', reason);
 });
 process.on('uncaughtException', (err) => {
+  // A connection to some website or visitor broke when nobody was listening for it any more.
+  // Nothing of ours is damaged by that, so it must not end everybody's searches.
+  if (err && err.syscall && ['ECONNRESET', 'EPIPE', 'ECONNREFUSED', 'ETIMEDOUT', 'EHOSTUNREACH', 'ENETUNREACH'].includes(err.code)) {
+    console.error('⚠️  A connection broke off (server stayed up):', err.code, err.syscall);
+    return;
+  }
   console.error('🔥 Uncaught exception — exiting for a clean restart:', err);
   process.exit(1);
 });
@@ -327,6 +333,7 @@ function validateCount(count, tier) {
 const setting = (name, def) => (/^\d+$/.test(process.env[name] || '') ? +process.env[name] : def);
 const FREE_SEARCHES_PER_DAY = setting('FREE_SEARCHES_PER_DAY', 50);
 const FREE_SEARCHES_PER_IP = setting('FREE_SEARCHES_PER_IP', 10); // a day, however many new guest accounts one visitor makes
+const FREE_CREDITS_PER_DAY = setting('FREE_CREDITS_PER_DAY', 300); // all free visitors together: after that their searches use quick checks only
 const MAX_RUNNING_SEARCHES = setting('MAX_RUNNING_SEARCHES', 12); // all customers together: this is one small server
 const freeByIp = windowCounter(24 * 60 * 60 * 1000);
 app.post('/api/searches', requireAuth, searchLimiter, (req, res, next) => { refreshPlan(req.user).then(() => next()); }, (req, res) => {
@@ -441,7 +448,11 @@ app.post('/api/searches', requireAuth, searchLimiter, (req, res, next) => { refr
   q.incrementSearchUsage.run(req.user.id);
   if (aiModeAllowed && !isOwnerUser) { q.incrementAIUsage.run(req.user.id); q.setSearchUsedAI.run(searchId); }
   if (free) freeByIp.add(clientIp(req));
-  q.setSearchMode.run({ id: searchId, mode });
+  // Safety limit: a customer who has cost a good part of what they pay gets a cheaper style.
+  const style = isOwnerUser ? { mode, saver: false }
+    : free && q.countFreeCreditsToday.get((q.getUserByEmail.get(ownerEmail() || '') || {}).id || '').n >= FREE_CREDITS_PER_DAY ? { mode: 'efficient', saver: true }
+      : searchStyle({ price: quota.tier.price, spent: sub.period_cost, mode, ai: aiModeAllowed });
+  q.setSearchMode.run({ id: searchId, mode: style.mode });
   const search = q.getSearch.get(searchId);
 
   // Attach extra fields the agent needs but aren't in the DB schema
@@ -449,8 +460,9 @@ app.post('/api/searches', requireAuth, searchLimiter, (req, res, next) => { refr
   search.lng = parseFloat(lng) || null;
   search.no_website_only = !!no_website_only;
   search.aiMode = aiModeAllowed;
-  search.mode = mode;
-  search.fresh = fresh;
+  search.mode = style.mode;
+  search.saver = style.saver;
+  search.fresh = fresh && !style.saver;
   search.excludeNames = Array.isArray(exclude_names) ? exclude_names.filter(n => typeof n === 'string' && n.trim()).slice(0, 500) : [];
 
   // "Find more": also skip every business this user's past searches (any day,
@@ -487,6 +499,8 @@ app.post('/api/searches', requireAuth, searchLimiter, (req, res, next) => { refr
     broadcast(data, req.user.id);
   };
   userBroadcast({ type: 'search_started', search });
+  if (style.saver) userBroadcast({ type: 'agent_log', searchId, level: 'info', message: `💡 ${free ? 'Many people are trying the app today' : 'You have searched a lot this month'}, so this search uses quick checks only. Look a business up on Google before you write to it.` });
+  else if (style.mode !== mode) userBroadcast({ type: 'agent_log', searchId, level: 'info', message: '💡 You have searched a lot this month, so this search runs in the Efficient style.' });
   // A search that fails on OUR side (crash, every data source down), or finds
   // nothing at all, must not cost the customer one of their searches. runSearch
   // reports failures by setting status 'error' rather than throwing, so check

@@ -18,10 +18,10 @@ const GENERIC = new Set(split(`
  the and of for by in at al el sa ksa co company companies est establishment corp inc ltd llc group holding trading trade general new best first
  cafe cafes caffe coffee roastery roasters roaster specialty espresso tea restaurant restaurants resto bistro kitchen cloud grill bakery patisserie sweets
  food foods pizza pizzeria burger burgers juice juices broast chicken shawarma sushi tacos taco shop store stores market salon salons barber barbers barbershop
- hair nail nails beauty spa studio gym fitness club clinic clinics medical center centre dental dentist dr doctor pharmacy hotel boutique lounge house
+ gents ladies men mens women womens kids hair nail nails beauty spa studio gym fitness club clinic clinics medical center centre dental dentist dr doctor pharmacy hotel boutique lounge house
  contracting contractor contractors construction building maintenance engineering engineers consulting consultants office offices services service solutions
  design interior decor architects architecture real estate realty properties perfumes perfume oud travel tourism agency marketing media car auto cars
- street road branch city mall tower saudi arabia arabian riyadh jeddah dammam makkah madinah khobar official
+ street road branch regional main head headquarters hq city mall tower saudi arabia arabian riyadh jeddah dammam makkah madinah khobar official
  مؤسسة شركة مكتب مجموعة محل محلات معرض مركز دار مصنع مقاولات عامة تجارة تجارية محدودة ذات مسؤولية عطور عود بخور استشارات هندسية هندسي هندسة معمارية
  معماري تصميم ديكور صيانة عزل خدمات حديثة عقارات عقارية سفر سياحة تسويق مطعم مطاعم مطبخ مطابخ كافيه كوفي قهوة مقهى محمصة مختصة شاي حلويات مخبز مخابز
  بيتزا برجر عصير عصائر فطائر مشويات شاورما تاكو دجاج مأكولات بروست بوفيه طلبات خارجية فرع حلاق حلاقة صالون رجالي رجالية نسائي نسائية عناية رجل تجميل

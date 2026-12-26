@@ -1468,7 +1468,8 @@
       <a href="/privacy" target="_blank">Privacy</a>
       <a href="/refunds" target="_blank">Refunds</a>
     </div>
-    © 2026 LeadHunter AI. All rights reserved.
+    © 2026 LeadHunter AI. All rights reserved.<br>
+    Map data © OpenStreetMap contributors and Overture Maps Foundation
   </div>
 </div>
 
@@ -2138,7 +2139,7 @@
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Email</th><th>Plan</th><th>Status</th><th>Ends / renews</th><th>Searches</th><th>AI</th><th>Joined</th><th></th></tr></thead>
+            <thead><tr><th>Email</th><th>Plan</th><th>Status</th><th>Ends / renews</th><th>Searches</th><th>AI</th><th title="What this customer's searches have cost you this month (search credits and AI), and what they pay. From 45% on their searches run in the Efficient style, from 70% on with quick checks only.">Costs you</th><th>Joined</th><th></th></tr></thead>
             <tbody id="owner-users-tbody"></tbody>
           </table>
         </div>
@@ -4274,6 +4275,7 @@ function renderOwnerUsers() {
       <td>${(u.tier && u.tier !== 'free') ? fmtDate(u.period_end) : '—'}</td>
       <td>${u.searches_used_lifetime ?? 0}</td>
       <td>${u.ai_searches_used ?? 0}</td>
+      <td>$${(u.period_cost || 0).toFixed(2)}${u.price ? ` <span style="color:var(--text-dim)">of $${u.price}</span>` : ''}</td>
       <td>${fmtDate(u.created_at)}</td>
       <td>${u.isOwner && !hasPaidPlan(u) ? '' : `<button class="btn btn-ghost btn-sm" onclick="openOwnerUser('${escHtml(u.id)}')">Manage</button>`}</td>
     </tr>

@@ -103,23 +103,23 @@ get a real account silently in the background), Starter ($9/mo), and Pro
 > in dev): refund-event mapping via `getSale`, `plan_overridden` rejection.
 
 > **Search styles & cost (Dec 2026).** Every search has a style: **⚡ Efficient**
-> (1 lookup per business, 2 map pans, no AI-written queries, no backfill / Instagram /
-> TikTok searches — handles are read from the one lookup; with AI ticked a single
-> small AI request reads the already-fetched results for a missing phone; reuses
-> lookups cached for 30 days) or **🔍 Thorough** (the original full pipeline).
-> `agent/meter.js` carries a per-search meter + cancel switch through every
-> Serper/AI call: the live cost line, History badges and Owner → "Average per
-> search" table come from it (Serper credits are read from Serper's own `credits`
-> field). **Stop** now aborts in-flight requests and ends the search in ~150 ms.
+> (one paid look-up per business) or **🔍 Thorough** (up to three: also hunts for
+> Instagram, TikTok and a direct phone number). How the money is saved is in
+> "What a search costs" at the end of this file. `agent/meter.js` carries a
+> per-search meter + cancel switch through every Serper/AI call: the live cost line,
+> History badges and Owner → "Average per search" table come from it (Serper credits
+> are read from Serper's own `credits` field). **Stop** aborts in-flight requests and
+> ends the search in ~150 ms.
 
 > **Home area memory (Dec 2026).** `agent/memory.js` stores raw Serper answers
 > (shared by all customers; public business data only), geocoding of areas/pins
-> and the AI's query wording, so repeat searches in the same area cost ~0
-> credits. Staleness guard: when a lead is built from remembered data older than
-> `VERIFY_AFTER_DAYS` (5), one fresh lookup re-checks it just before it is shown
-> (a business that got a website since is dropped). The "🔄 Fresh results" tick-box
-> bypasses memory; every fresh answer also refreshes what is stored. Customers can
-> save a 🏠 home location (text + pin) on their account (`users.home_json`); the
+> and the free website checks, so repeat searches in the same area cost 0
+> credits. Look-ups are filed under the business itself, so they are found again
+> however the area was typed. Staleness guard: when a lead is built from remembered
+> data older than `VERIFY_AFTER_DAYS` (21), one fresh lookup re-checks it just before
+> it is shown (a business that got a website since is dropped). The "🔄 Fresh results"
+> tick-box bypasses memory; every fresh answer also refreshes what is stored. Customers
+> can save a 🏠 home location (text + pin) on their account (`users.home_json`); the
 > search form opens filled with it. Owner → AI usage shows memory hits/credits saved.
 
 ## 3. CRITICAL: the database (read this before anything else)
@@ -179,14 +179,22 @@ agent/                    The actual lead-finding machine
                            enrichment pipeline, Stop handling
   places-api.js           Google Places discovery (only if key set) — best
                            quality, exact phone/website from Google Maps
-  serper-places.js        Serper.dev discovery + enrichment + backfill
+  serper-places.js        Serper.dev: the map views (discovery) and the look-ups
+                           of single businesses
+  open-places.js          Free business map (Overture). open-places-reader.js is
+                           the program of its own that reads it
+  free-check.js           What can be learned about a business without paying
+  own-site.js             Finds and checks a business's own website, free
+  identity.js             Is this web page about THIS business?
+  memory.js / meter.js    Remembered answers / cost, stop and style of a search
   serper-pool.js          Rotates across multiple Serper API keys, tracks
                            which is dead/active, fires a "low-keys" event
   osm.js                  OpenStreetMap discovery (free, keyless fallback)
   free-search.js          Free DuckDuckGo/Bing fallback search
-  ai-enrich.js            "AI Deep Research" mode — an AI agent that visits
-                           sites/socials like a human instead of one lookup
-  phone-agent.js          Agentic phone-number hunter (AI mode)
+  ai-extract.js           AI searches: one small AI check per business
+  ai-enrich.js            AI + Thorough: an AI agent that searches for a phone
+                           number that is still missing
+  phone-agent.js          Finds a missing direct phone number by rules (no AI)
   instagram.js/tiktok.js  Strictly-verified social handle finders
   locate.js               Resolves pasted Maps links / Plus Codes / addresses
   paypal-client.js        Minimal PayPal REST client (OAuth2, Subscriptions,
@@ -300,7 +308,7 @@ comments; keep it in sync if you add a new one.
 | `DATA_DIR` | Recommended `=/data` | Where the SQLite file lives. Dockerfile already defaults this to `/data`; setting it again in Railway Variables is redundant but harmless. **The Volume mount matters far more than this variable — see section 3.** |
 | `SERPER_API_KEY` | Recommended | Main discovery/enrichment provider (serper.dev). Without it, the app still works via free OpenStreetMap + DuckDuckGo/Bing fallbacks, lower quality. |
 | `SERPER_API_KEY_2`, `SERPER_API_KEY_3`, ... | Optional | Additional Serper accounts. **Exact naming matters**: first one has no number, then `_2`, `_3`, etc. Auto-rotates on quota/auth failure; check which is active anytime in Owner Dashboard → Infrastructure health. |
-| `GOOGLE_PLACES_API_KEY` | Optional, best quality | Becomes the primary discovery source — exact phone/website straight from Google Maps. |
+| `GOOGLE_PLACES_API_KEY` | Not needed | Becomes the primary discovery source. The Serper map views already show the same phone and website. It is a paid Google service whose terms limit keeping its data, so read them first. |
 | `GOOGLE_MAPS_API_KEY` | Optional | Enables click-to-drop-pin on the search map. Without it, the map still works via a keyless embed. |
 | `DEEPSEEK_API_KEY` or `OPENAI_API_KEY` | One recommended | Powers AI Deep Research mode and lead scoring. DeepSeek is cheaper and preferred automatically if set. |
 | `OPENAI_MODEL` | Optional | Default `gpt-4o-mini`. |
@@ -309,6 +317,8 @@ comments; keep it in sync if you add a new one.
 | `BREVO_API_KEY` | **Needed for password reset** | Powers ALL outgoing email: password-reset links, contact-form notifications, admin replies, low-Serper-key alerts. Free at brevo.com (300 a day). Verify the sender (`MAIL_FROM_ADDRESS`) there and deactivate the "Authorized IPs" blocking for API keys. Without it nothing is emailed (owner can still make a reset link by hand in Owner → Manage). |
 | `GMAIL_APP_PASSWORD` | Alternative to Brevo | Gmail over SMTP. Railway blocks SMTP below its Pro plan, so on the cheaper plans it cannot work. |
 | `FREE_SEARCHES_PER_DAY`, `FREE_SEARCHES_PER_IP`, `MAX_RUNNING_SEARCHES` | Optional | Defaults 50, 10 and 12. Free searches a day for all free accounts together and per visitor's network, and searches running at one moment. |
+| `FREE_CREDITS_PER_DAY` | Optional | Default 300. Search credits all free visitors together may use in a day. After that their searches use quick checks only (no paid look-ups). |
+| `OPEN_PLACES` | Optional | `off` switches the free business map (Overture) off. |
 | `MEMORY_MAX_MB` | Optional | Default 200. How big the shared memory of search answers may get before the oldest are dropped. |
 | `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET` | Required for billing | See section 6. |
 | `PAYPAL_MODE` | Optional | `live` for real money; anything else (or unset) = sandbox. Defaults safe (sandbox). |
@@ -514,6 +524,22 @@ A comparison on the live site showed KFC written in Arabic, strangers' phone num
 
 - **Every search (free too):** `agent/identity.js` decides if a web page is about THIS business. A phone or Instagram is only taken from such a page, never a call-centre number from an unknown page. Better none than a stranger's.
 - **Big brands:** `GLOBAL_AR` in `agent/chains.js` holds the Arabic names. OpenStreetMap places marked as a brand are dropped.
-- **Short lists:** places that already show a website on Google Maps no longer use up the list (`useful` in `agent/serper-places.js`).
-- **AI deep research (paid):** `aiCheckBusiness` in `agent/ai-extract.js` sends one small request per business and removes big brands, wrong numbers and businesses that do have a website, then writes one line about each. Before, AI was only used when a phone number was missing. If the AI never answers, the customer gets the AI search back.
+- **Short lists:** places that already show a website on Google Maps never use up the list (`usable` in `agent/serper-places.js`).
+- **AI deep research (paid):** `aiCheckBusiness` in `agent/ai-extract.js` sends one small request per business and removes big brands, wrong numbers and businesses that do have a website, then writes one line about each. If the AI never answers, the customer gets the AI search back.
 - **DeepSeek thinking is switched off** in `agent/ai-client.js`. V4 has it on by default, and it used up the short answer limits.
+
+### What a search costs, and what keeps it low (26 December 2026)
+
+Serper is the only real cost: about $1 per 1,000 credits, a map view is 3 credits (20 places), a look-up 1. The AI check is about $0.0004 per business. The order of work in `agent/index.js` is: what is free first, what is paid last, and nothing for a list that is thrown away.
+
+1. **Map views one at a time** (`scanBusinesses` in `agent/serper-places.js`). The next view is only paid for when the waiting list is too short. The views sit on a fixed grid, so two customers in one area share them.
+2. **A free business map** (`agent/open-places.js`): Overture Maps, millions of places with phone, website and Instagram. It adds businesses Google's ranking did not show, and it often knows a website Google Maps does not. The reading happens in a program of its own (`agent/open-places-reader.js`), because one big city needs a lot of memory. It ends itself after 3 quiet minutes and gets none of the app's keys.
+3. **Free check before any paid look-up** (`agent/free-check.js`): the free map, then the web addresses the name would have (`guessSite` in `agent/own-site.js`). Found one? Then the business is dropped at no cost.
+4. **One look-up per business** (`enrichBusiness`). Thorough adds one for Instagram and TikTok (`secondLook`), and one for a missing direct number (`agent/phone-agent.js`, which first reads the pages already found, for free).
+5. **AI only in AI searches.** One business per request on purpose: with several in one request the AI could give one business the phone number of another, and it would save almost nothing, because the fixed rules at the start of each request are nearly free after the first time.
+
+- **Businesses without phone or social page** wait until the end: the same look-up rarely makes a lead of them.
+- **No search can run away:** from about twice the normal cost on, a search goes on with quick checks only (`ceiling` in `agent/meter.js`).
+- **Safety limit per customer** (`searchStyle` in `db/tiers.js`): `subscriptions.period_cost` adds up what this month's searches cost. From 45% of the plan's price on, searches run as Efficient. From 70% on they use quick checks only: map, free sources, remembered look-ups. Searches are never refused. The log tells the customer, the Terms say it, and a new month starts at 0. The owner is not limited. Owner page → Users → "Costs you" shows it.
+- **No credit left at Serper:** the free map and the free search engine carry on. If look-ups do not answer at all, a normal search goes on with quick checks and says so on each lead, an AI search ends and is given back.
+- **Measured** with a made-up town (the same one for the old and the new version, counting every credit): 20 leads used to cost about 40 credits (Efficient, and only 7 to 10 were found) and 130 to 175 (Thorough). Now it is about 30 and 50. The same search again: 0.

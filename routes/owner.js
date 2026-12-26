@@ -8,7 +8,7 @@ const { requireOwner, isGuestEmail, isOwnerEmail } = require('../middleware/auth
 const { sendMail, mailConfigured, checkMail, escapeHtml, MAIL_USER } = require('../lib/mailer');
 const { appBaseUrl } = require('../lib/app-url');
 const { rawSub, alreadyStopped, cancelAtPeriodEnd, endNow } = require('../lib/subscription-state');
-const { TIERS } = require('../db/tiers');
+const { TIERS, getTier } = require('../db/tiers');
 const serperPool = require('../agent/serper-pool');
 const { serperCredits, aiKey } = require('../lib/key-check');
 const paypal = require('../agent/paypal-client');
@@ -37,7 +37,7 @@ router.get('/stats', requireOwner, (req, res) => {
 });
 
 router.get('/users', requireOwner, (req, res) => {
-  const rows = q.listUsersForOwner.all().map(u => ({ ...u, isGuest: isGuestEmail(u.email), isOwner: isOwnerEmail(u.email) }));
+  const rows = q.listUsersForOwner.all().map(u => ({ ...u, price: getTier(u.tier).price, isGuest: isGuestEmail(u.email), isOwner: isOwnerEmail(u.email) }));
   res.json(rows);
 });
 

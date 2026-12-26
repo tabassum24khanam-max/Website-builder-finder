@@ -53,7 +53,9 @@ function publicLookup(host, opts, cb) {
   });
 }
 
-function httpGet(url, { timeoutMs = 8000, maxRedirects = 4, maxBytes = 250000, headers = {} } = {}) {
+// `full: true` answers { url, status, html }: where the redirects ended matters when
+// a page is checked for whose it is.
+function httpGet(url, { timeoutMs = 8000, maxRedirects = 4, maxBytes = 250000, headers = {}, full = false } = {}) {
   return new Promise((resolve, reject) => {
     let redirects = 0;
     const go = (u) => {
@@ -70,14 +72,15 @@ function httpGet(url, { timeoutMs = 8000, maxRedirects = 4, maxBytes = 250000, h
             res.resume();
             if (redirects++ >= maxRedirects) return reject(new Error('too many redirects'));
             let next = res.headers.location;
-            if (next.startsWith('/')) { try { const p = new URL(u); next = `${p.protocol}//${p.host}${next}`; } catch {} }
+            try { next = new URL(next, u).href; } catch {}
             return go(next);
           }
           let data = '';
           res.setEncoding('utf8');
           res.on('data', c => { data += c; if (data.length > maxBytes) res.destroy(); });
-          res.on('end', () => resolve(data));
-          res.on('close', () => resolve(data));
+          const done = () => resolve(full ? { url: u, status: res.statusCode, html: data } : data);
+          res.on('end', done);
+          res.on('close', done);
         });
       } catch (e) { return reject(e); }
       req.on('error', reject);
@@ -127,6 +130,10 @@ function serperRaw(path, body, apiKey, timeoutMs = 12000, signal = null) {
   });
 }
 
+// What a request costs when the answer does not say: a map view of 20 places is 3
+// credits, a normal search 1 (2 for more than ten results).
+const priceOf = (path, body) => (path === '/maps' ? 3 : path === '/search' && (body.num || 10) > 10 ? 2 : 1);
+
 async function serper(path, body, apiKey, timeoutMs = 12000, opts = {}) {
   // Try every healthy account in the pool (SERPER_API_KEY, SERPER_API_KEY_2, ...)
   // before degrading — see serper-pool.js. Falls back to just `apiKey` alone
@@ -137,12 +144,14 @@ async function serper(path, body, apiKey, timeoutMs = 12000, opts = {}) {
   // A stopped search must not start any new (paid) request.
   if (ctx && ctx.cancelled()) throw new Error('cancelled');
   // Memory: the same request answered before (any customer) costs nothing.
+  // `opts.about` says what is asked in a way that does not depend on the wording.
   const memory = require('./memory');
   const bypass = !!(opts.fresh || (ctx && ctx.fresh));
   if (!bypass) {
-    const hit = memory.getSerper(path, body);
+    const hit = memory.getSerper(path, body, opts.about);
     if (hit) { meter.addMemoryHit(hit.credits); return { ...hit.data, _ageMs: hit.ageMs }; }
   }
+  if (opts.memoryOnly) throw new Error('not remembered');
   // When keys are configured, only HEALTHY ones are tried — if every one is
   // benched (out of credit), skip Serper entirely and use the free fallback
   // instead of hammering dead keys. A benched key is retried after 30 minutes.
@@ -154,12 +163,12 @@ async function serper(path, body, apiKey, timeoutMs = 12000, opts = {}) {
     try {
       const out = await serperRaw(path, body, key, timeoutMs, ctx ? ctx.ac.signal : null);
       // Count what Serper itself reports it charged (falls back to an estimate).
-      const reported = out && typeof out.credits === 'number' ? out.credits : ((path === '/search' && (body.num || 10) > 10) ? 2 : 1);
+      const reported = out && typeof out.credits === 'number' ? out.credits : priceOf(path, body);
       meter.addSerper(reported, false);
-      memory.putSerper(path, body, out, reported); // a fresh answer also refreshes what is remembered
+      memory.putSerper(path, body, out, reported, opts.about); // a fresh answer also refreshes what is remembered
       return out;
     } catch (e) {
-      if (e && e.message === 'cancelled') { if (e.sent) meter.addSerper(1, false); throw e; } // not the key's fault; a request already sent is counted as charged
+      if (e && e.message === 'cancelled') { if (e.sent) meter.addSerper(priceOf(path, body), false); throw e; } // not the key's fault; a request already sent is counted as charged
       lastErr = e;
       if (isQuotaOrAuthError(e.message)) {
         if (configured) markDead(key, e.message); // single key included, so the dashboard + low-key alert are truthful
@@ -203,7 +212,7 @@ function cleanUrl(u) {
   try { new URL(s); return s.split('#')[0]; } catch { return null; }
 }
 
-const SOCIAL_OR_DIRECTORY = /instagram\.com|facebook\.com|fb\.com|tiktok\.com|linkedin\.com|youtube\.com|youtu\.be|twitter\.com|x\.com|snapchat\.com|pinterest\.|threads\.net|whatsapp\.com|wa\.me|t\.me|telegram\.|tripadvisor\.|yelp\.|foursquare\.|zomato\.|trustpilot\.|maps\.google|google\.[a-z.]+\/maps|goo\.gl\/maps|maps\.app|wikipedia\.org|wikiwand\.|wikidata\.|opentable\.|grubhub\.|doordash\.|ubereats\.|deliveroo\.|talabat\.|hungerstation\.|jahez\.|chefz\.|toyou\.|mrsool\.|swiggy\.|district\.in|noon\.com|amazon\.|booking\.com|agoda\.|expedia\.|hotels\.com|justdial\.|sulekha\.|menupages\.|wafyapp\.|mexil\.|linktr\.ee|bit\.ly|tinyurl\.|restaurants?-world\.|menu-world\.|menu-res\.|restaurant-?guru\.|wheree\.|near-place\.|top10place\.|places-world\.|\.menu-[a-z]+\.|restaurants?-guide\.|goto-where\.|taker\.io|finedinemenu\.|yallaqrcodes\.|mahally\.|mat3am\.|ksarestaurant\.|eyeofriyadh\.|cafesriyadh\.|saudicoffeecrafters\.|wanderboat\.|wanderlog\.|welcomesaudi\.|safarway\.|timeoutriyadh\.|whatsonsaudiarabia\.|qavashop\.|daymarkcoffeeguide\.|houseofsaud\.|the-fork\.|thefork\.|restaurantji\.|wa\.link|linkin\.bio|beacons\.ai|taplink\.|bio\.link|lnk\.bio|solo\.to|msha\.ke|maroof\.sa|sites\.google\.com|houzz\.|angi\.com|homeadvisor\.|bbb\.org|thumbtack\.|buildzoom\.|porch\.com|nextdoor\.|yellowpages\.|manta\.com|directoryksa\.|saudiayp\.|leadstal\.|gludo\.|protenders\.|opensooq\.|mourjan\.|haraj\.com|yango\.com|2gis\./i;
+const SOCIAL_OR_DIRECTORY = /instagram\.com|facebook\.com|fb\.com|tiktok\.com|linkedin\.com|youtube\.com|youtu\.be|twitter\.com|x\.com|snapchat\.com|pinterest\.|threads\.net|whatsapp\.com|wa\.me|t\.me|telegram\.|tripadvisor\.|yelp\.|foursquare\.|zomato\.|trustpilot\.|maps\.google|google\.[a-z.]+\/maps|goo\.gl\/maps|maps\.app|wikipedia\.org|wikiwand\.|wikidata\.|opentable\.|grubhub\.|doordash\.|ubereats\.|deliveroo\.|talabat\.|hungerstation\.|jahez\.|chefz\.|toyou\.|mrsool\.|swiggy\.|district\.in|noon\.com|amazon\.|booking\.com|agoda\.|expedia\.|hotels\.com|justdial\.|sulekha\.|menupages\.|wafyapp\.|mexil\.|linktr\.ee|bit\.ly|tinyurl\.|restaurants?-world\.|menu-world\.|menu-res\.|restaurant-?guru\.|wheree\.|near-place\.|top10place\.|places-world\.|\.menu-[a-z]+\.|restaurants?-guide\.|goto-where\.|taker\.io|finedinemenu\.|yallaqrcodes\.|mahally\.|mat3am\.|ksarestaurant\.|eyeofriyadh\.|cafesriyadh\.|saudicoffeecrafters\.|wanderboat\.|wanderlog\.|welcomesaudi\.|safarway\.|timeoutriyadh\.|whatsonsaudiarabia\.|qavashop\.|daymarkcoffeeguide\.|houseofsaud\.|the-fork\.|thefork\.|restaurantji\.|wa\.link|linkin\.bio|beacons\.ai|taplink\.|bio\.link|lnk\.bio|solo\.to|msha\.ke|maroof\.sa|sites\.google\.com|houzz\.|angi\.com|homeadvisor\.|bbb\.org|thumbtack\.|buildzoom\.|porch\.com|nextdoor\.|yellowpages\.|manta\.com|directoryksa\.|saudiayp\.|leadstal\.|gludo\.|protenders\.|opensooq\.|mourjan\.|haraj\.com|yango\.com|2gis\.|omegasoftware\.|foodics\.|easymenu\.|business\.site|glossgenius\.com|hub\.biz|square\.site|booksy\.|fresha\.|treatwell\./i;
 
 // A Maps "website" that is really a WhatsApp chat link carries the business's
 // own number (first-party) — keep it instead of throwing it away.

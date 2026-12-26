@@ -173,6 +173,7 @@ try { db.exec('ALTER TABLE leads ADD COLUMN tiktok_handle TEXT'); } catch (_) {}
 try { db.exec('ALTER TABLE leads ADD COLUMN tiktok_url TEXT'); } catch (_) {}
 try { db.exec('ALTER TABLE searches ADD COLUMN user_id TEXT'); } catch (_) {}
 try { db.exec('ALTER TABLE subscriptions ADD COLUMN ai_searches_used INTEGER NOT NULL DEFAULT 0'); } catch (_) {}
+try { db.exec('ALTER TABLE subscriptions ADD COLUMN period_cost REAL NOT NULL DEFAULT 0'); } catch (_) {} // what this month's searches cost us, in US dollars (see searchStyle in tiers.js)
 try { db.exec('ALTER TABLE searches ADD COLUMN research_rounds_used INTEGER NOT NULL DEFAULT 0'); } catch (_) {}
 // Where the search was centred, so History's "Find more" can re-run the EXACT
 // spot (pin / zip / street) instead of falling back to the city centre.
@@ -283,9 +284,11 @@ const q = {
   `),
   resetSearchUsage: db.prepare(`
     UPDATE subscriptions
-    SET searches_used = 0, period_start = @period_start, period_end = @period_end, updated_at = CURRENT_TIMESTAMP
+    SET searches_used = 0, period_cost = 0, period_start = @period_start, period_end = @period_end, updated_at = CURRENT_TIMESTAMP
     WHERE user_id = @user_id
   `),
+
+  addSearchCost: db.prepare('UPDATE subscriptions SET period_cost = period_cost + @usd WHERE user_id = @user_id'),
 
   insertSearch: db.prepare(`
     INSERT INTO searches (id, category, location, country, radius_km, limit_count, user_id, lat, lng, zip, street)
@@ -298,6 +301,7 @@ const q = {
   `),
   getSearch:         db.prepare('SELECT * FROM searches WHERE id = ?'),
   countFreeSearchesToday: db.prepare("SELECT COUNT(*) n FROM searches s JOIN subscriptions b ON b.user_id = s.user_id WHERE b.tier = 'free' AND s.user_id != ? AND s.status != 'error' AND s.created_at >= date('now')"),
+  countFreeCreditsToday: db.prepare("SELECT COALESCE(SUM(s.serper_credits), 0) n FROM searches s JOIN subscriptions b ON b.user_id = s.user_id WHERE b.tier = 'free' AND s.user_id != ? AND s.created_at >= date('now')"),
   listSearches:      db.prepare('SELECT * FROM searches ORDER BY created_at DESC'),
   listSearchesByUser: db.prepare('SELECT * FROM searches WHERE user_id = ? ORDER BY created_at DESC'),
   deleteSearch:      db.prepare('DELETE FROM searches WHERE id = ?'),
@@ -427,7 +431,7 @@ const q = {
   listUsersForOwner: db.prepare(`
     SELECT u.id, u.email, u.created_at,
            s.tier, s.status, s.searches_used, s.searches_used_lifetime, s.ai_searches_used,
-           s.period_end, s.paypal_subscription_id
+           s.period_end, s.period_cost, s.paypal_subscription_id
     FROM users u LEFT JOIN subscriptions s ON s.user_id = u.id
     WHERE u.email NOT LIKE '%@leadhunter.local'
     ORDER BY u.created_at DESC LIMIT 2000

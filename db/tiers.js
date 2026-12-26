@@ -63,4 +63,19 @@ function getTier(name) {
   return TIERS[name] || TIERS.free;
 }
 
-module.exports = { TIERS, getTier, ALL_RADIUS_OPTIONS_KM, ALL_COUNT_OPTIONS, tierRequiredFor };
+// ── Safety limit: no customer costs more than their plan brings in ───────────
+// Every search costs us search credits. Someone who uses up everything, every month, in the
+// most expensive style could cost more than they pay. Searches are never taken away: they
+// only get cheaper as the month's cost (subscriptions.period_cost) goes up.
+//   below 45% of the price   the style the customer chose
+//   below 70%                Efficient
+//   from there               quick checks only: the map, and what is free or remembered.
+//                            (An AI search still looks every business up, the AI needs something to read.)
+// What is left pays for PayPal's fee and the server.
+function searchStyle({ price, spent, mode, ai }) {
+  const share = price > 0 ? (spent || 0) / price : 0;
+  if (share < 0.45) return { mode, saver: false };
+  return { mode: 'efficient', saver: share >= 0.7 && !ai };
+}
+
+module.exports = { TIERS, getTier, searchStyle, ALL_RADIUS_OPTIONS_KM, ALL_COUNT_OPTIONS, tierRequiredFor };

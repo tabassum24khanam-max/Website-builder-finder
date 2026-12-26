@@ -15,12 +15,14 @@ function newMeter() {
   return { serperRequests: 0, serperCredits: 0, freeSearches: 0, aiRequests: 0, aiTokens: 0, cacheHits: 0, skippedFree: 0, memoryHits: 0, savedCredits: 0 };
 }
 
-// mode: 'efficient' | 'thorough'
-function createContext({ searchId, mode, onChange, fresh = false }) {
+// mode: 'efficient' | 'thorough'. saver: only map views and what is free or remembered,
+// no paid look-up of single businesses (the safety limit, see db/tiers.js). ceiling: a
+// search that has used this many credits goes on as a saver, so none can run away.
+function createContext({ searchId, mode, onChange, fresh = false, saver = false, ceiling = Infinity }) {
   const ac = new AbortController();
   let timer = null;
   const ctx = {
-    searchId, mode: mode === 'efficient' ? 'efficient' : 'thorough', fresh: !!fresh,
+    searchId, mode: mode === 'efficient' ? 'efficient' : 'thorough', fresh: !!fresh, saver: !!saver, ceiling,
     meter: newMeter(), ac,
     efficient() { return this.mode === 'efficient'; },
     cancelled() { return ac.signal.aborted; },
@@ -38,11 +40,13 @@ function createContext({ searchId, mode, onChange, fresh = false }) {
 }
 
 const num = (v, d) => { const n = parseFloat(v); return Number.isFinite(n) && n >= 0 ? n : d; };
-// Prices are only used for the "≈ $" estimate; credits and tokens are the real numbers.
-//   Serper: ~$1 per 1,000 credits on the cheaper packs.  DeepSeek flash: ≈ $0.05 per million tokens
-//   (blended; matches the Dec 11 bill: $3.89 / 76M tokens).  Override with SERPER_PRICE_PER_CREDIT / AI_PRICE_PER_M_TOKENS.
+// Credits and tokens are the real numbers, the prices turn them into money (for the "≈ $"
+// shown to the owner and for the safety limit).
+//   Serper: $1 per 1,000 credits on the smallest pack.
+//   DeepSeek flash: $0.15 per million tokens read, $0.60 written, double at busy hours: about $0.20 together.
+// Override with SERPER_PRICE_PER_CREDIT / AI_PRICE_PER_M_TOKENS.
 function costOf(m) {
-  const usd = m.serperCredits * num(process.env.SERPER_PRICE_PER_CREDIT, 0.001) + (m.aiTokens / 1e6) * num(process.env.AI_PRICE_PER_M_TOKENS, 0.05);
+  const usd = m.serperCredits * num(process.env.SERPER_PRICE_PER_CREDIT, 0.001) + (m.aiTokens / 1e6) * num(process.env.AI_PRICE_PER_M_TOKENS, 0.2);
   return { ...m, usd: Math.round(usd * 10000) / 10000 };
 }
 
@@ -65,6 +69,7 @@ const isFresh = () => { const c = current(); return !!(c && c.fresh); };
 function addCacheHit() { const c = current(); if (c) { c.meter.cacheHits += 1; c.touch(); } }
 function addSkippedFree() { const c = current(); if (c) { c.meter.skippedFree += 1; c.touch(); } }
 const isEfficient = () => { const c = current(); return !!(c && c.mode === 'efficient'); };
+const isSaver = () => { const c = current(); return !!(c && (c.saver || c.meter.serperCredits >= c.ceiling)); };
 const isCancelled = () => { const c = current(); return !!(c && c.cancelled()); };
 
-module.exports = { createContext, current, runWith, addSerper, addAI, addCacheHit, addMemoryHit, isFresh, addSkippedFree, isEfficient, isCancelled, costOf, newMeter };
+module.exports = { createContext, current, runWith, addSerper, addAI, addCacheHit, addMemoryHit, isFresh, addSkippedFree, isEfficient, isSaver, isCancelled, costOf, newMeter };

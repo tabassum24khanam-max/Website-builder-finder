@@ -1,10 +1,11 @@
 // "Home area memory": remembers raw search data so repeat work costs nothing.
 //
-//  • Serper replies (map lists, business lookups) — keyed by the exact request.
-//    Shared between customers (it is public business data; nothing about the
-//    user is stored). Map positions are rounded to ~100 m so a slightly
-//    different pin at home is still "the same place".
-//  • Area data (geocoding, reverse geocoding, AI-worded query variants).
+//  • Serper replies. Map views are keyed by the request, business lookups by the
+//    business (its Google Maps id), so a customer who typed the area in another way
+//    still gets the remembered answer. Shared between customers (it is public
+//    business data; nothing about the user is stored). Map positions are rounded to
+//    ~100 m so a slightly different pin at home is still "the same place".
+//  • Area data (geocoding, reverse geocoding) and the free website checks.
 //
 // Freshness is handled by the callers: stale memory is re-verified for the few
 // leads that will actually be shown (see processBusiness), and a fresh request
@@ -15,7 +16,7 @@ const crypto = require('crypto');
 
 const DAY = 864e5;
 const days = (name, def) => { const n = parseFloat(process.env[name]); return (Number.isFinite(n) && n > 0 ? n : def) * DAY; };
-const ttlFor = (path) => (path === '/search' ? days('MEMORY_LOOKUP_DAYS', 30) : days('MEMORY_MAP_DAYS', 14));
+const ttlFor = (path) => (path === '/search' ? days('MEMORY_LOOKUP_DAYS', 45) : days('MEMORY_MAP_DAYS', 21));
 const AREA_TTL = () => days('MEMORY_AREA_DAYS', 90);
 const enabled = () => String(process.env.SERPER_MEMORY || '').toLowerCase() !== 'off';
 
@@ -34,26 +35,35 @@ function canonical(body) {
   }
   return out;
 }
-const keyFor = (path, body) => crypto.createHash('sha1').update(path + '\n' + JSON.stringify(canonical(body))).digest('hex');
+const keyFor = (path, body, about) => crypto.createHash('sha1').update(path + '\n' + (about ? 'about ' + about : JSON.stringify(canonical(body)))).digest('hex');
 
 const db = () => require('../db').db;
 
 // → { data, ageMs, credits } | null
-function getSerper(path, body) {
+function getSerper(path, body, about) {
   if (!enabled()) return null;
-  try {
-    const r = db().prepare('SELECT data, fetched_at, credits FROM serper_cache WHERE cache_key = ?').get(keyFor(path, body));
-    if (!r) return null;
-    const ageMs = Date.now() - r.fetched_at;
-    if (ageMs > ttlFor(path)) return null;
-    db().prepare('UPDATE serper_cache SET hits = hits + 1 WHERE cache_key = ?').run(keyFor(path, body));
-    return { data: JSON.parse(r.data), ageMs, credits: r.credits || 1 };
-  } catch (_) { return null; }
+  // Answers from before lookups were kept per business are still found by their request.
+  for (const key of about ? [keyFor(path, body, about), keyFor(path, body)] : [keyFor(path, body)]) {
+    try {
+      const r = db().prepare('SELECT data, fetched_at, credits FROM serper_cache WHERE cache_key = ?').get(key);
+      const ageMs = r ? Date.now() - r.fetched_at : 0;
+      if (!r || ageMs > ttlFor(path)) continue;
+      db().prepare('UPDATE serper_cache SET hits = hits + 1 WHERE cache_key = ?').run(key);
+      return { data: JSON.parse(r.data), ageMs, credits: r.credits || 1 };
+    } catch (_) {}
+  }
+  return null;
+}
+
+// Is a look-up of this business remembered? (Then asking again is free.)
+function knows(path, about) {
+  if (!enabled() || !about) return false;
+  try { return !!db().prepare('SELECT 1 FROM serper_cache WHERE cache_key = ? AND fetched_at > ?').get(keyFor(path, null, about), Date.now() - ttlFor(path)); } catch (_) { return false; }
 }
 
 // Only successful, non-empty answers are remembered (an empty/failed answer may
 // be a blip — never freeze it in).
-function putSerper(path, body, data, credits) {
+function putSerper(path, body, data, credits, about) {
   if (!enabled() || !data) return;
   const useful = path === '/search' ? ((data.organic || []).length || data.knowledgeGraph) : (data.places || []).length;
   if (!useful || data._free) return;
@@ -61,7 +71,7 @@ function putSerper(path, body, data, credits) {
     const clean = { ...data }; delete clean._free; delete clean._ageMs;
     db().prepare(`INSERT INTO serper_cache (cache_key, path, data, fetched_at, credits, hits) VALUES (?, ?, ?, ?, ?, 0)
       ON CONFLICT(cache_key) DO UPDATE SET data = excluded.data, fetched_at = excluded.fetched_at, credits = excluded.credits`)
-      .run(keyFor(path, body), path, JSON.stringify(clean), Date.now(), credits || 1);
+      .run(keyFor(path, body, about), path, JSON.stringify(clean), Date.now(), credits || 1);
   } catch (_) {}
 }
 
@@ -69,7 +79,7 @@ function putSerper(path, body, data, credits) {
 const areaKey = (parts) => crypto.createHash('sha1').update(parts.map(p => String(p == null ? '' : p).trim().toLowerCase().replace(/\s+/g, ' ')).join('|')).digest('hex');
 
 // Run fn() unless a recent answer is remembered; remembers what fn returns.
-async function remember(parts, fn, { fresh = false, ttlMs = null } = {}) {
+async function remember(parts, fn, { fresh = false, ttlMs = null, count = true } = {}) {
   if (!enabled()) return fn();
   const key = areaKey(parts);
   const meter = require('./meter');
@@ -78,7 +88,7 @@ async function remember(parts, fn, { fresh = false, ttlMs = null } = {}) {
   if (!bypass) {
     try {
       const r = db().prepare('SELECT data, fetched_at FROM area_cache WHERE cache_key = ?').get(key);
-      if (r && Date.now() - r.fetched_at <= (ttlMs || AREA_TTL())) { meter.addMemoryHit(0); return JSON.parse(r.data); }
+      if (r && Date.now() - r.fetched_at <= (ttlMs || AREA_TTL())) { if (count) meter.addMemoryHit(0); return JSON.parse(r.data); }
     } catch (_) {}
   }
   const val = await fn();
@@ -111,4 +121,4 @@ function stats() {
   } catch (_) { return { entries: 0, hits: 0, creditsSaved: 0, areaEntries: 0 }; }
 }
 
-module.exports = { getSerper, putSerper, remember, purge, stats, keyFor, canonical, enabled };
+module.exports = { getSerper, putSerper, knows, remember, purge, stats, keyFor, canonical, enabled };
