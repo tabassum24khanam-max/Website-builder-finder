@@ -187,6 +187,7 @@ agent/                    The actual lead-finding machine
   own-site.js             Finds a business's own website and reads the page
                            before it counts, free
   identity.js             Is this web page about THIS business?
+  local-numbers.js        Is a phone number from this town, or another one?
   memory.js / meter.js    Remembered answers / cost, stop and style of a search
   serper-pool.js          Rotates across multiple Serper API keys, tracks
                            which is dead/active, fires a "low-keys" event
@@ -541,6 +542,9 @@ Serper is the only real cost: about $1 per 1,000 credits, a map view is 3 credit
 
 - **Whose website is it?** (`siteAmong` in `agent/own-site.js`) Google also shows the shop next door. A website from the results only counts when its address or title carries the business's own words ("nail", "salon" and "studio" are everybody's) and its page was read and fits the town and the kind of business. Less than that is a ⚠️ on the lead, never a reason to drop it. A website the AI names is read too. Measured on 267 real businesses: a stranger's website was accepted 29 times before, never now, and more of the real ones are recognised or flagged (172 instead of 154), mostly for names written only in Arabic. Businesses remembered with a website from before this rule (no `v: 2` in `business_cache`) are checked again once.
 - **Whose Instagram is it?** (`handleFits` in `agent/identity.js`, behind `verifyHandle`) The account name must carry the business's own words. The town and the trade prove nothing: "Hoboken Barbershop" used to get `@soulcurryhoboken`. An account that names a different trade is refused ("Rose Salon" is not `@rosecafe`). Trade words stand in `TRADES`, one line per trade. Measured on the 942 accounts the free map knows in four towns, plus 80,000 random wrong pairs: a stranger's account passed 170 times before and 6 times now (those are the same brand), and in Riyadh 456 of 593 real ones are recognised instead of 399.
+- **The same name in another town** (`agent/local-numbers.js`): "Pretty Kitty" in Hoboken got the Instagram, TikTok and e-mail of a "Pretty Kitty" in Pennsylvania. The phone codes of the listings around show what is local. A result with only numbers from elsewhere counts only when it names the town. No code table to keep up to date. Outside North America only landlines tell.
+- **An account counts only on its own network** (`handleIn` in `agent/util.js`): an Instagram result used to fill the TikTok field too, with an account nobody had seen.
+- **Hospital groups** (`agent/chains.js`): their emergency rooms and departments are on the map as places of their own, without a website. They are skipped like any other chain.
 - **What is not an own website** (Instagram, delivery apps, menu and booking pages, directories) is one list: `NOT_OWN_SITE` in `agent/util.js`. Names are matched from the start of a host part, because "x.com" is also the end of medex.com.
 - **Businesses without phone or social page** wait until the end: the same look-up rarely makes a lead of them.
 - **No search can run away:** from about twice the normal cost on, a search goes on with quick checks only (`ceiling` in `agent/meter.js`).

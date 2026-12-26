@@ -2,9 +2,7 @@
 // search ("Name City tiktok") and STRICT name verification, so we never attach
 // the wrong account. A wrong handle is worse than none.
 
-const { serper, verifyHandle, getCountryCode, cleanSearchName } = require('./util');
-
-const TT_RESERVED = new Set(['video', 'tag', 'music', 'discover', 'foryou', 'following', 'live', 'explore', 'search', 'about', 'legal', 'business', 'upload', 'login']);
+const { serper, verifyHandle, handleIn, getCountryCode, cleanSearchName } = require('./util');
 
 async function findTikTok({ name, city, country, hint }, log) {
   if (hint) return { handle: hint.replace(/^@/, ''), url: `https://www.tiktok.com/@${hint.replace(/^@/, '')}` };
@@ -37,11 +35,8 @@ async function findTikTokOnce(q, name, country, apiKey, log, area) {
 // (no request). Used directly by Efficient mode on the single lookup it makes.
 function tiktokFromResults(organic, name, log, area = '') {
   for (const r of (organic || [])) {
-    const snippet = `${r.title || ''} ${r.snippet || ''}`;
-    const um = (r.link || '').match(/tiktok\.com\/@([A-Za-z0-9._]{2,30})/i);
-    let handle = (um && !TT_RESERVED.has(um[1].toLowerCase())) ? um[1] : null;
-    if (!handle) { const tm = snippet.match(/\(@([A-Za-z0-9._]{2,30})\)/); if (tm) handle = tm[1]; }
-    if (!handle || TT_RESERVED.has(handle.toLowerCase())) continue;
+    const handle = handleIn(r, 'tiktok');
+    if (!handle) continue;
     // STRICT: the HANDLE itself must match the business name. (Snippet matching is
     // unsafe on TikTok — a reviewer's video about the cafe mentions its name but
     // the handle is the reviewer's, e.g. @quicktourguy for "Seven Beans".)

@@ -3,7 +3,7 @@
 // already discovered during enrichment; only spends an extra search if needed.
 
 const {
-  serper, httpGet, verifyHandle, parseFollowers, parsePosts,
+  serper, httpGet, verifyHandle, handleIn, parseFollowers, parsePosts,
   bestPhone, extractEmail, normalizePhone, getCountryCode, cleanSearchName,
 } = require('./util');
 const { isAbout } = require('./identity');
@@ -78,8 +78,6 @@ async function findInstagram({ name, city, country, websiteUrl, hint, noSearch =
   return result;
 }
 
-const IG_RESERVED = new Set(['p', 'reel', 'reels', 'tv', 'stories', 'explore', 'accounts', 'about', 'help', 'legal', 'press', 'api', 'blog', 'developers', 'privacy', 'safety', 'support', 'directory', 'challenge', 'popular', 'web', 'emails', 'session']);
-
 async function searchInstagram(name, city, country, log) {
   const loc = [city, country].filter(Boolean).join(' ');
   // A NATURAL query ("Name City instagram") returns the actual profile; a
@@ -110,14 +108,8 @@ function instagramFromResults(organic, name, city, country, log = () => {}) {
   for (const r of (organic || [])) {
     const snippet = `${r.title || ''} ${r.snippet || ''}`;
 
-    // Handle from the profile URL first, else the "Name (@handle) • Instagram" form.
-    const um = (r.link || '').match(/instagram\.com\/([A-Za-z0-9._]{2,30})\/?/i);
-    let handle = (um && !IG_RESERVED.has(um[1].toLowerCase())) ? um[1] : null;
-    if (!handle) {
-      const tm = snippet.match(/\(@([A-Za-z0-9._]{2,30})\)/);
-      if (tm) handle = tm[1];
-    }
-    if (!handle || IG_RESERVED.has(handle.toLowerCase())) continue;
+    const handle = handleIn(r, 'instagram');
+    if (!handle) continue;
 
     // Accept on a verified Latin name-core match (≥4-char core), OR — for
     // non-Latin/Arabic names that can't be core-matched — when a distinctive

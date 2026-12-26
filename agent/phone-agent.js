@@ -36,7 +36,7 @@ function numbersOn(html, cc) {
   return found;
 }
 
-async function readPages(name, area, results, cc, done, log) {
+async function readPages(name, area, results, cc, done, log, local) {
   const pages = [];
   for (const r of results || []) {
     if (pages.length >= 3) break;
@@ -46,7 +46,8 @@ async function readPages(name, area, results, cc, done, log) {
   if (!pages.length) return null;
   const read = await Promise.all(pages.map(async (url) => {
     const html = await withTimeout(httpGet(url, { timeoutMs: 7000, maxBytes: 300000 }), 8000, null);
-    return html && html.length > 500 ? { host: new URL(url).hostname, numbers: numbersOn(html, cc) } : null;
+    if (!html || html.length < 500 || (local && local.elsewhere(visibleText(html)))) return null; // a shop of the same name in another place
+    return { host: new URL(url).hostname, numbers: numbersOn(html, cc) };
   }));
   const sites = new Map(), alone = new Map(); // number → sites that show it / shown as the only one
   for (const p of read.filter(Boolean)) for (const [key, raw] of p.numbers) {
@@ -58,7 +59,7 @@ async function readPages(name, area, results, cc, done, log) {
   return null;
 }
 
-async function findPhone({ name, city, country, address, website, results, cid, lat, lng }, log = () => {}) {
+async function findPhone({ name, city, country, address, website, results, cid, lat, lng, local }, log = () => {}) {
   const cc = getCountryCode(country), area = [city, country, address].filter(Boolean).join(' '), done = new Set();
   // Their own site, when they have one, knows best.
   if (website && !CLOSED.test(website)) {
@@ -66,10 +67,10 @@ async function findPhone({ name, city, country, address, website, results, cid, 
     const numbers = html ? [...numbersOn(html, cc).values()] : [];
     if (numbers.length) return numbers[0];
   }
-  const free = await readPages(name, area, results, cc, done, log);
+  const free = await readPages(name, area, results, cc, done, log, local);
   if (free) return free;
 
-  const business = { name, address, cid, lat, lng };
+  const business = { name, address, cid, lat, lng, local };
   const latin = /[a-z]{3}/i.test(name);
   const q = [cleanSearchName(name) || name, city, country, latin ? 'phone number' : 'رقم الهاتف'].filter(Boolean).join(' ');
   let data;
@@ -79,7 +80,7 @@ async function findPhone({ name, city, country, address, website, results, cid, 
   if (kg.phoneNumber && boxIsAbout(business, kg, area)) found.push({ raw: kg.phoneNumber, weight: 4 });
   const pick = pickPhone(found, cc);
   if (pick && !isTollFreeNumber(pick, cc)) return pick;
-  return readPages(name, area, data.organic, cc, done, log);
+  return readPages(name, area, data.organic, cc, done, log, local);
 }
 
 module.exports = { findPhone, numbersOn };

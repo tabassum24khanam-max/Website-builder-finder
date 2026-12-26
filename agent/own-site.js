@@ -345,7 +345,8 @@ async function siteAmong(them, results, where, log = () => {}, { load = loadPage
     const titled = depth <= 1 && phrase.length >= 8 && isTitled(name, r.title, where.area); // "ياس للعطور | Shop": the whole name, worth a flag at least
     if (named === 'all') add(u.hostname, about ? 3 : 2, about && !nameless && here(text) ? 'link' : null);
     else if (named) add(u.hostname, 1);
-    else if (about && (clear || !latin.length) && depth <= (latin.length ? 0 : 1) && isOurs(r.title, r.title)) add(u.hostname, latin.length || depth ? 1 : 2, null, titled); // their name in the title only: "مدائن ريما" → madainrema.sa
+    // Their name in the title only: "مدائن ريما" → madainrema.sa. An inner page may be a directory's: its front page decides, after the others.
+    else if (about && (clear || !latin.length) && (latin.length || depth <= 1) && isOurs(r.title, r.title)) add(u.hostname, latin.length ? (depth ? 0.5 : 1) : depth ? 1 : 2, null, titled);
     else if (!latin.length && soundsLike(arabic, u.hostname, r.title)) add(u.hostname, 1);
   }
   const list = [...found].sort((a, b) => b[1].points - a[1].points).slice(0, 3);
@@ -393,7 +394,8 @@ async function checkPage(page, biz, where, load = loadPage) {
     const more = href && sameSite(href[1]) && await load(sameSite(href[1]));
     if (more && more.status < 400) is = whoseSite({ ...page, html: page.html + more.html }, biz, where);
   }
+  if (is === 'maybe' && biz.local && biz.local.elsewhere(text)) is = 'no'; // the shop of the same name in another state
   return { is, url, blank };
 }
 
-module.exports = { queue, visibleText, guessSite, listedSite, siteAmong, nameInHost, guessHosts, handleHosts, hostExists, whoseSite, checkPage, loadPage };
+module.exports = { queue, visibleText, guessSite, listedSite, siteAmong, namesPlace, nameInHost, guessHosts, handleHosts, hostExists, whoseSite, checkPage, loadPage };

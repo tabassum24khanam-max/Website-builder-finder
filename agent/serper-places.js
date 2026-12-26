@@ -13,7 +13,7 @@
 // typed address is checked against where Google's own answers for it are.
 
 const {
-  serper, withTimeout, haversineKm, normalizeForMatch, cleanUrl, isSocialOrDirectory, extractSocialHandle, tldCountryConflict,
+  serper, withTimeout, haversineKm, normalizeForMatch, cleanUrl, isSocialOrDirectory, extractSocialHandle, handleIn, tldCountryConflict,
   bestPhone, pickPhone, isTollFreeNumber, normalizePhone, parseFollowers, parsePosts, verifyHandle, getCountryCode, cleanSearchName,
   whatsappPhoneFromUrl, toNational,
 } = require('./util');
@@ -22,6 +22,7 @@ const { isAbout } = require('./identity');
 const { nameInHost } = require('./own-site');
 const { instagramFromResults } = require('./instagram');
 const { tiktokFromResults } = require('./tiktok');
+const { localNumbers } = require('./local-numbers');
 const { isOffCategory, isOtherSalon, searchPhrases, mapsTerm, categoryInfo, isArabicMarket } = require('./categories');
 const meter = require('./meter');
 
@@ -193,6 +194,9 @@ async function* scanBusinesses({ category, city, neighborhood, zip, country, lat
   const inside = b => anywhere || !at || distance(b) <= keepKm;
   log(`🔍 Discovering "${category}" near ${areaText}${at && !anywhere ? ` (≤${Math.round(keepKm)}km)` : ''}...`);
 
+  // The phone codes of the listings around, to tell a shop of the same name elsewhere apart.
+  const local = localNumbers({ country, near: [neighborhood, resolvedArea, city].filter(Boolean).join(', ') });
+
   // ── What came back → businesses worth a look ──
   const seen = new Set(), seenCores = new Set(), seenPhones = new Set();
   const tail = p => String(p || '').replace(/\D/g, '').slice(-9);
@@ -217,7 +221,7 @@ async function* scanBusinesses({ category, city, neighborhood, zip, country, lat
       if (seen.has(key) || (p.cid && seen.has('cid:' + p.cid))) continue;
       seen.add(key); if (p.cid) seen.add('cid:' + p.cid);
       seenCores.add(normalizeForMatch(name)); if (p.phoneNumber || p.phone) seenPhones.add(tail(p.phoneNumber || p.phone));
-      if (inside({ lat: p.latitude, lng: p.longitude })) fresh++;
+      if (inside({ lat: p.latitude, lng: p.longitude })) { fresh++; local.add(p.phoneNumber || p.phone); }
 
       // Some listings say they are closed in one of their text fields.
       const { title, ...facts } = p;
@@ -236,7 +240,7 @@ async function* scanBusinesses({ category, city, neighborhood, zip, country, lat
       const mapsWebsite = cleanUrl(p.website);
       const social = mapsWebsite && isSocialOrDirectory(mapsWebsite) ? extractSocialHandle(mapsWebsite) : null;
       const biz = {
-        name,
+        name, local,
         category: p.category || p.type || category,
         searchedCategory: category,
         address: p.address || null,
@@ -342,9 +346,9 @@ async function* scanBusinesses({ category, city, neighborhood, zip, country, lat
         if (!key || seen.has(key) || (core && seenCores.has(core)) || (b.phone && seenPhones.has(tail(b.phone)))) continue;
         if (isChain(b.name, category) || isAreaEcho(b.name, areaEchoText) || isOtherSalon(category, b.category || '', b.name)) continue;
         seen.add(key); if (core) seenCores.add(core); if (b.phone) seenPhones.add(tail(b.phone));
-        const site = cleanUrl(b.website);
+        const site = cleanUrl(b.website); local.add(b.phone);
         const biz = {
-          name: b.name, category: b.category || category, searchedCategory: category,
+          name: b.name, local, category: b.category || category, searchedCategory: category,
           address: b.address || null, phone: normalizePhone(b.phone), phoneElsewhere: true,
           website: site && isSocialOrDirectory(site) ? null : site,
           rating: null, reviewCount: 0, lat: b.lat ?? null, lng: b.lng ?? null,
@@ -385,13 +389,24 @@ async function findBusinessesSerper(opts) {
   return out.sort((a, b) => a.dist - b.dist).slice(0, cap);
 }
 
+// A result about a shop of the same name in another place: "Pretty Kitty" in Hoboken once
+// got the Instagram, TikTok and e-mail of a "Pretty Kitty" in Pennsylvania.
+const isElsewhere = (business, text) => !!business.local && business.local.elsewhere(text);
+const handleOf = r => String(handleIn(r, 'instagram') || handleIn(r, 'tiktok') || '').toLowerCase();
+// The Instagram and TikTok results that may be theirs. The same name on the other network is the same shop.
+function socialsAmong(business, results) {
+  const theirs = new Set((results || []).filter(r => handleOf(r) && isElsewhere(business, `${r.title || ''} ${r.snippet || ''}`)).map(handleOf));
+  for (const h of theirs) (business.others = business.others || new Set()).add(h);
+  return (results || []).filter(r => !(business.others && business.others.has(handleOf(r))));
+}
+
 // Phone numbers in search results, only from pages about this business. Never a
 // call-centre line: on a page we do not know, that is somebody else's company.
 function phonesAbout(business, organic, areaText, cc, country) {
   const out = [];
   for (const r of organic || []) {
     const text = `${r.title || ''} ${r.snippet || ''}`, raw = bestPhone(text);
-    if (!raw || isTollFreeNumber(raw, cc) || !isAbout(business.name, text, areaText)) continue;
+    if (!raw || isTollFreeNumber(raw, cc) || !isAbout(business.name, text, areaText) || isElsewhere(business, text)) continue;
     let host = ''; try { host = new URL(r.link).hostname; } catch {}
     const ownSite = nameInHost(host, business, { area: areaText, country }) === 'all';
     out.push({ raw, weight: ownSite ? 3 : isAbout(business.name, r.title, areaText) ? 2 : 1 });
@@ -412,8 +427,6 @@ const boxAsResult = kg => ({ title: kg.title, snippet: [kg.type, kg.address, kg.
 const aboutKey = (kind, b) => (b.cid ? `${kind}|${b.cid}` : typeof b.lat === 'number' && typeof b.lng === 'number' ? `${kind}|${b.name.toLowerCase()}|${b.lat.toFixed(3)}|${b.lng.toFixed(3)}` : null);
 
 // ── Step 3: look one business up with a single /search ───────────────────────
-
-const IG_RESERVED = new Set(['p', 'reel', 'reels', 'tv', 'stories', 'explore', 'accounts', 'about', 'help', 'legal', 'press', 'api', 'blog', 'developers', 'privacy', 'safety', 'support', 'directory', 'challenge', 'popular', 'web', 'emails', 'session']);
 
 async function enrichBusiness(business, location, country, log, opts = {}) {
   // Works keyless — serper('/search') degrades to the free DDG/Bing engine.
@@ -470,21 +483,14 @@ async function enrichBusiness(business, location, country, log, opts = {}) {
   if (kgOurs && kg.phoneNumber) phoneCandidates.push({ raw: kg.phoneNumber, weight: 4 });
   phoneCandidates.push(...phonesAbout(business, organic, areaText, cc, country));
 
-  for (const r of organic) {
-    const link = r.link || '';
+  for (const r of socialsAmong(business, organic)) {
     const snippet = `${r.title || ''} ${r.snippet || ''}`;
-
-    // Instagram — check URL path first, then the title/snippet "(@handle)" form
-    // (Google often indexes a reel, where the handle is only in the title).
     if (!business.instagramHint) {
-      let h = null, u = null;
-      const um = link.match(/instagram\.com\/([A-Za-z0-9._]{2,30})\/?/i);
-      if (um && !IG_RESERVED.has(um[1].toLowerCase())) { h = um[1]; u = `https://www.instagram.com/${um[1]}/`; }
-      if (!h) { const tm = snippet.match(/\(@([A-Za-z0-9._]{2,30})\)/); if (tm) { h = tm[1]; u = `https://www.instagram.com/${tm[1]}/`; } }
+      const h = handleIn(r, 'instagram');
       // An Arabic-only name cannot be compared with a handle, so there the result's own words decide.
       const ours = h && (verifyHandle(h, business.name, areaText) || (!/[a-z]{3}/i.test(business.name) && isAbout(business.name, snippet, areaText)));
       if (ours && !isChain(h)) {
-        business.instagramHint = { handle: h, url: u, followers: parseFollowers(snippet), posts: parsePosts(snippet), bio: snippet.slice(0, 300) };
+        business.instagramHint = { handle: h, url: `https://www.instagram.com/${h}/`, followers: parseFollowers(snippet), posts: parsePosts(snippet), bio: snippet.slice(0, 300) };
         const bioPhone = bestPhone(snippet);
         if (bioPhone) phoneCandidates.push({ raw: bioPhone, weight: 2 }); // IG bio number is reliable
       }
@@ -532,8 +538,8 @@ async function secondLook(business, city, country, log) {
     if (social?.platform === 'instagram' && !business.instagramHint) business.instagramHint = { handle: social.handle, url: `https://www.instagram.com/${social.handle}/` };
     else if (social?.platform === 'tiktok' && !business.tiktokHint) business.tiktokHint = social.handle;
   }
-  if (!business.instagramHint) business.instagramHint = instagramFromResults(organic, business.name, city, country);
-  if (!business.tiktokHint) business.tiktokHint = (tiktokFromResults(organic, business.name, null, areaText) || {}).handle || null;
+  if (!business.instagramHint) business.instagramHint = instagramFromResults(socialsAmong(business, organic), business.name, city, country);
+  if (!business.tiktokHint) business.tiktokHint = (tiktokFromResults(socialsAmong(business, organic), business.name, null, areaText) || {}).handle || null;
 
   if (!business.website && kg.website && !isSocialOrDirectory(kg.website) && !tldCountryConflict(kg.website, cc)) {
     if (kgOurs) { business.website = cleanUrl(kg.website); log(`🌐 Website (second look): ${business.website}`); }
@@ -550,4 +556,4 @@ async function secondLook(business, city, country, log) {
   return business;
 }
 
-module.exports = { scanBusinesses, findBusinessesSerper, enrichBusiness, secondLook, aboutKey, phonesAbout, boxIsAbout, isChain, isAreaEcho };
+module.exports = { scanBusinesses, findBusinessesSerper, enrichBusiness, secondLook, socialsAmong, aboutKey, phonesAbout, boxIsAbout, isChain, isAreaEcho };

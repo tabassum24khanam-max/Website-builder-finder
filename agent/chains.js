@@ -61,6 +61,15 @@ const BY_CATEGORY = [
     'hok architects', 'keo international', 'dewan architects', 'henning larsen', 'zaha hadid', 'albert speer',
     'saudi diyar consultants', 'parsons corporation',
   ] },
+  // Hospital groups: their emergency rooms and departments are on the map as places of their own, without a website.
+  { categories: ["Clinics", "Dental", "Pharmacies"], names: [
+    'sulaiman al habib', 'sulaiman alhabib', 'sulaiman al-habib', 'suliman al habib', 'soliman al habib', 'سليمان الحبيب', 'saudi german hospital', 'saudi german health', 'السعودي الألماني', 'السعودي الالماني',
+    'dallah hospital', 'مستشفى دله', 'مستشفيات دله', 'mouwasat', 'مستشفى المواساة', 'al hammadi hospital', 'alhammadi hospital', 'مستشفى الحمادي', 'kingdom hospital', 'مستشفى المملكة',
+    'soliman fakeeh', 'سليمان فقيه', 'almana hospital', 'almana general hospital', 'مستشفى المانع', 'king faisal specialist', 'الملك فيصل التخصصي', 'king fahad medical city', 'مدينة الملك فهد الطبية',
+    'king saud medical city', 'مدينة الملك سعود الطبية', 'security forces hospital', 'مستشفى قوى الأمن', 'national guard hospital', 'magrabi', 'مستشفيات مغربي', 'مراكز مغربي',
+    'aster clinic', 'aster hospital', 'aster pharmacy', 'nmc royal hospital', 'nmc specialty hospital', 'mediclinic', 'medcare', 'burjeel', 'zulekha hospital', 'cleveland clinic', 'emirates hospital', 'american hospital dubai',
+    'mayo clinic', 'citymd', 'hackensack meridian', 'rwjbarnabas', 'aspen dental', 'nuffield health', 'mydentist', 'bupa dental',
+  ] },
   { categories: ["Perfume Shops"], names: [
     'arabian oud', 'العربية للعود', 'abdul samad al qurashi', 'abdulsamad alqurashi', 'abdul samad alqurashi',
     'عبدالصمد القرشي', 'عبد الصمد القرشي', 'ibrahim al qurashi', 'ibraheem alqurashi', 'إبراهيم القرشي',
@@ -172,7 +181,7 @@ const BY_CATEGORY = [
 ];
 
 const escRe = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const toRe = (c) => new RegExp("(?:^|[^a-z0-9])" + escRe(c) + "(?:'?s)?(?![a-z0-9])", 'i');
+const toRe = (c) => new RegExp("(?:^|[^a-z0-9])" + escRe(c) + "(?:'?s)?(?![a-z0-9\\u0621-\\u064a])", 'i');
 const GLOBAL_RES = GLOBAL.map(toRe);
 const { plain } = require('./identity');
 const AR_RE = new RegExp('(?:^|[^\\u0621-\\u064a])(?:و|ال)?(?:' + GLOBAL_AR.map(n => plain(n)).sort((a, b) => b.length - a.length).join('|') + ')(?![\\u0621-\\u064a])');
@@ -193,6 +202,8 @@ function isChain(name, category) {
     const res = key && CAT_RES.get(key);
     if (res && res.some(re => re.test(lower))) return true;
   }
+  // One door of something bigger: "Emergency Reception", "قسم الأشعة - مستشفى ...".
+  if (/\bemergency (?:reception|entrance|department|room)\b|\bmain entrance\b|^\s*قسم\s|(?:مدخل|بوابة|قسم) الطوارئ/i.test(String(name || ''))) return true;
   // A "#12" store number, "branch"/"فرع", or a trailing "No. 12" = a franchise location.
   if (/\bbranch\b|فرع|فروع|\s#\s*\d+|\bno\.\s*\d+\s*$/i.test(String(name || ''))) return true;
   // The Curves gym franchise, but not "Curves Hair Studio" / "Curves Beauty Salon".

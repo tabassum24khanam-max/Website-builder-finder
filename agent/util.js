@@ -276,6 +276,19 @@ function extractSocialHandle(url) {
   return null;
 }
 
+// Which account is a search result about? Its link says it, or for a reel or a post the title,
+// "Name (@handle)". Only on the network asked for: an Instagram account says nothing about TikTok.
+const NETWORK = { instagram: /(?:^|\.)(?:instagram\.com|threads\.(?:net|com))$/i, tiktok: /(?:^|\.)tiktok\.com$/i };
+function handleIn(result, network) {
+  const { title = '', snippet = '', link = '' } = result || {}, own = extractSocialHandle(link);
+  if (own) return own.platform === network ? own.handle : null;
+  let host = ''; try { host = new URL(link).hostname; } catch (_) {}
+  const other = Object.keys(NETWORK).some(n => n !== network && NETWORK[n].test(host));
+  if (other || (!NETWORK[network].test(host) && !new RegExp(network, 'i').test(title))) return null;
+  const m = `${title} ${snippet}`.match(/\(@([A-Za-z0-9._]{2,30})\)/);
+  return m ? m[1] : null;
+}
+
 // ccTLD sanity for website matching: a cafe in Riyadh does not own
 // wisdom-cafe.com.au — a country-code TLD that belongs to a DIFFERENT country
 // than the business disqualifies the domain. Generic TLDs (.com/.net/.cafe/…)
@@ -579,7 +592,7 @@ function getCountryCode(country) {
 
 module.exports = {
   UA, withTimeout, delay, haversineKm, httpGet, serper,
-  normalizeForMatch, cleanUrl, isSocialOrDirectory, extractSocialHandle, tldCountryConflict,
+  normalizeForMatch, cleanUrl, isSocialOrDirectory, extractSocialHandle, handleIn, tldCountryConflict,
   extractPhones, isStrongPhone, bestPhone, pickPhone, normalizePhone, extractEmail, cleanSearchName,
   isValidPhone, isTollFreeNumber, toNational, DIAL,
   parseCount, parseFollowers, parsePosts,

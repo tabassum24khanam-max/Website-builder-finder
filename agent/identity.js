@@ -18,18 +18,18 @@ const stem = w => {
 const TRADES = [
   'cafe cafes caffe coffee roastery roasters roaster specialty speciality espresso tea restaurant restaurants resto bistro kitchen cloud grill bakery patisserie sweets food foods pizza pizzeria burger burgers juice juices broast chicken shawarma sushi tacos taco donut donuts truck bar bars',
   'salon salons barber barbers barbershop gents ladies men mens women womens hair nail nails beauty spa cosmetics',
-  'gym fitness', 'clinic clinics polyclinic poly medical dental dentist dr doctor pharmacy', 'hotel travel tourism', 'laundry laundromat cleaners cleaning',
+  'gym fitness', 'clinic clinics polyclinic poly medical dental dentist dr doctor pharmacy hospital hospitals emergency radiology laboratory laboratories', 'hotel travel tourism', 'laundry laundromat cleaners cleaning',
   'contracting contractor contractors construction building maintenance engineering engineers consulting consultants design interior decor architects architecture furniture',
   'real estate realty properties', 'perfumes perfume oud', 'marketing media advertising', 'car auto cars', 'florist florists flower flowers', 'jewelry jewellery fashion', 'supermarket grocery', 'academy school nursery', 'event events',
 ].map(split);
 const GENERIC = new Set(split(`
  the and of for by in at al el sa ksa co company companies est establishment corp corporation inc incorporated ltd limited llc llp plc fz fze fzco dmcc group holding trading trade general new best first
  shop store stores market studio club center centre boutique lounge house kids gallery agency office offices services service solutions gcc intl international
- street road branch regional main head headquarters hq city mall tower saudi arabia arabian riyadh jeddah dammam makkah madinah khobar official
+ street road branch department reception entrance regional main head headquarters hq city mall tower saudi arabia arabian riyadh jeddah dammam makkah madinah khobar official
  مؤسسة شركة مكتب مجموعة محل محلات معرض مركز دار مصنع مقاولات عامة تجارة تجارية محدودة ذات مسؤولية عطور عود بخور استشارات هندسية هندسي هندسة معمارية
  معماري تصميم ديكور صيانة عزل خدمات حديثة عقارات عقارية سفر سياحة تسويق مطعم مطاعم مطبخ مطابخ كافيه كوفي قهوة مقهى محمصة مختصة شاي حلويات مخبز مخابز
  بيتزا برجر عصير عصائر فطائر مشويات شاورما تاكو دجاج مأكولات بروست بوفيه طلبات خارجية محاماة محامي محامون محامين قانونية قانوني فرع حلاق حلاقة صالون رجالي رجالية نسائي نسائية عناية رجل تجميل
- بيسترو عيادة عيادات مجمع طبي طبية طب لطب اسنان دكتور دكتورة نادي رياضي صيدلية فندق مشغل ازياء حي شارع طريق مدينة الرياض جدة الدمام مكة المدينة السعودية العربية المملكة العليا
+ بيسترو عيادة عيادات مستشفى مستشفيات مستوصف قسم طوارئ اشعة مختبر مختبرات مجمع طبي طبية طب لطب اسنان دكتور دكتورة نادي رياضي صيدلية فندق مشغل ازياء حي شارع طريق مدينة الرياض جدة الدمام مكة المدينة السعودية العربية المملكة العليا
  و في من على`).concat(...TRADES).map(stem));
 
 // "وقهوة" is "قهوة" with an "and" in front.

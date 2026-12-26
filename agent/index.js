@@ -9,7 +9,7 @@
 //                       plus the AI check in AI searches.
 // It stops the moment the wanted number of leads is there.
 
-const { scanBusinesses, enrichBusiness, secondLook, aboutKey, isChain, isAreaEcho } = require('./serper-places');
+const { scanBusinesses, enrichBusiness, secondLook, socialsAmong, aboutKey, isChain, isAreaEcho } = require('./serper-places');
 const { findBusinessesPlaces } = require('./places-api');
 const { findBusinessesOSM } = require('./osm');
 const { findInstagram } = require('./instagram');
@@ -21,7 +21,7 @@ const { aiCheckBusiness } = require('./ai-extract');
 const { isNameless } = require('./identity');
 const memory = require('./memory');
 const { tiktokFromResults } = require('./tiktok');
-const { withTimeout, delay, getCountryCode, isTollFreeNumber, cleanUrl } = require('./util');
+const { withTimeout, delay, getCountryCode, isTollFreeNumber, cleanUrl, verifyHandle } = require('./util');
 const { q, rememberBusiness, nameKey, getBusinessCache, putBusinessCache } = require('../db');
 const { v4: uuid } = require('uuid');
 
@@ -372,7 +372,7 @@ async function processBusiness(biz, { location, neighborhood, country, no_websit
     putBusinessCache(biz.name, location, country, {
       website: biz.website || null, phone: biz.phone || null,
       ig: ig.handle ? { handle: ig.handle, url: ig.url, followers: ig.followers, bio: ig.bio } : null,
-      tiktok: tiktok.handle || null, possibleWebsite, email: ig.emailFromBio || null, v: 2,
+      tiktok: tiktok.handle || null, possibleWebsite, email: ig.emailFromBio || null, v: 3,
     });
   };
 
@@ -387,14 +387,17 @@ async function processBusiness(biz, { location, neighborhood, country, no_websit
   // Not with AI: it needs the search results themselves (they are remembered too, so still 0 credits).
   if (efficient && !aiMode) {
     let c = getBusinessCache(biz.name, location, country);
-    // Saved before websites were really read (v2)? Then it may be the website of the shop next door.
-    if (c && c.website && !(c.v >= 2)) {
-      const again = await withTimeout(siteAmong(biz, [{ title: biz.name, link: c.website }], where), 15000, {});
-      if (!again.confirmed) c = null;
+    // Saved before websites (v2) or accounts and numbers (v3) were checked well? Then they may be those of the
+    // shop next door, and the business is looked up again (most often from memory, so free).
+    if (c && !(c.v >= 3)) {
+      const handle = c.ig && c.ig.handle, local = biz.local || { foreign: () => false, elsewhere: () => false };
+      if ((handle && /[a-z]{3}/i.test(biz.name) && !verifyHandle(handle, biz.name, where.area)) || local.foreign(c.phone) || local.elsewhere(c.ig && c.ig.bio)) c = null;
+      else if (c.website && !(c.v >= 2) && !(await withTimeout(siteAmong(biz, [{ title: biz.name, link: c.website }], where), 15000, {})).confirmed) c = null;
     }
     if (c) {
       fromCache = true; meter.addCacheHit();
       log('♻️ Reused recent lookup (0 credits)');
+      if (!(c.v >= 3) && c.ig && String(c.tiktok).toLowerCase() === String(c.ig.handle).toLowerCase()) c.tiktok = null; // read off the Instagram result, most likely
       if (c.website) biz.website = c.website;
       if (c.phone && !biz.phone) biz.phone = c.phone;
       if (c.ig && c.ig.handle) biz.instagramHint = c.ig;
@@ -432,7 +435,7 @@ async function processBusiness(biz, { location, neighborhood, country, no_websit
   if (no_website_only && biz.website) { saveCache(); return hasSite(); }
 
   // 1c — Thorough: a second look-up for the Instagram, the TikTok and whatever else is missing.
-  if (!biz.tiktokHint) biz.tiktokHint = (tiktokFromResults(biz._results || [], biz.name, log, where.area) || {}).handle || null;
+  if (!biz.tiktokHint) biz.tiktokHint = (tiktokFromResults(socialsAmong(biz, biz._results), biz.name, log, where.area) || {}).handle || null;
   if (!tight() && !biz.notLooked && (!biz.instagramHint || !biz.tiktokHint)) {
     const before = (biz._results || []).length;
     await withTimeout(secondLook(biz, location, country, log), 25000, biz);
@@ -496,7 +499,7 @@ async function processBusiness(biz, { location, neighborhood, country, no_websit
   if (!direct() && biz.spare && (!biz.phone || !isTollFreeNumber(biz.spare, cc))) { biz.phone = biz.spare; log(`📞 ${biz.phone} (free map)`); }
   if (!direct() && !tight() && !biz.notLooked) {
     log('📞 Looking for a direct number…');
-    const known = { name: biz.name, city: location, country, website: biz.website, results: biz._results };
+    const known = { name: biz.name, city: location, country, website: biz.website, results: biz._results, local: biz.local };
     let found = await withTimeout(findPhone({ ...known, address: biz.address, cid: biz.cid, lat: biz.lat, lng: biz.lng }, log), 40000, null);
     if (shouldStop()) return null;
     if (!found && aiMode) {
