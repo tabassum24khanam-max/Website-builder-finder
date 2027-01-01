@@ -6,7 +6,7 @@
 const fs = require('fs').promises;
 const os = require('os');
 const path = require('path');
-const { haversineKm, toNational, isValidPhone, getCountryCode, normalizePhone, isSocialOrDirectory, extractSocialHandle, cleanUrl, withTimeout } = require('./util');
+const { haversineKm, toNational, isValidPhone, getCountryCode, normalizePhone, isSocialOrDirectory, extractSocialHandle, facebookPage, whatsappPhoneFromUrl, extractEmail, cleanUrl, withTimeout } = require('./util');
 const { nameWords, plain } = require('./identity');
 const { categoryInfo } = require('./categories');
 const { queue } = require('./own-site');
@@ -15,8 +15,8 @@ const { unpack, openLayer, shelf, toFile, fromFile } = require('./map-square');
 const FILES = 'https://overturemaps-extras-us-west-2.s3.amazonaws.com/';
 const CATALOG = 'https://stac.overturemaps.org/catalog.json';
 const Z = 14, N = 2 ** Z;      // squares of about 2 km
-const KEEP = 24e6;             // bytes of squares kept in memory, for all searches together: some 180,000 places
-const SHELF = path.join(os.tmpdir(), 'leadhunter-map1'), SHELF_MAX = 150e6; // and on the disk for temporary files
+const KEEP = 24e6;             // bytes of squares kept in memory, for all searches together: some 150,000 places
+const SHELF = path.join(os.tmpdir(), 'leadhunter-map2'), SHELF_MAX = 150e6; // and on the disk for temporary files
 const DAY = 864e5;
 
 let source = null, opening = null, offUntil = 0, failures = 0;
@@ -50,9 +50,10 @@ const lngOf = x => x / N * 360 - 180;
 const latOf = y => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / N))) * 180 / Math.PI;
 const parse = s => { try { return JSON.parse(s); } catch (_) { return null; } };
 
+const FACEBOOK = 'https://www.facebook.com/'; // not kept with every place
 const tail = p => +String(p || '').replace(/\D/g, '').slice(-9); // the same line, however it is written
-const FIELDS = ['phones', 'websites', 'socials', 'brand', '@name', 'operating_status', 'names', 'confidence', 'addresses', 'sources', 'taxonomy', 'basic_category'];
-const [PHONES, SITES, SOCIALS, BRAND, NAME, STATUS, NAMES, CONFIDENCE, ADDRESSES, SOURCES, TAXONOMY, CATEGORY] = FIELDS.keys();
+const FIELDS = ['phones', 'websites', 'socials', 'brand', '@name', 'operating_status', 'names', 'confidence', 'addresses', 'sources', 'taxonomy', 'basic_category', 'emails'];
+const [PHONES, SITES, SOCIALS, BRAND, NAME, STATUS, NAMES, CONFIDENCE, ADDRESSES, SOURCES, TAXONOMY, CATEGORY, EMAILS] = FIELDS.keys();
 async function readSquare(x, y) {
   const { tiles, name } = await opened(), file = path.join(SHELF, `${name}-${x}-${y}`);
   const before = await fs.readFile(file).then(fromFile).catch(() => null);
@@ -80,9 +81,12 @@ async function placesIn(packed, x, y) {
     if (i % 500 === 499) await new Promise(setImmediate); // Manhattan has 40,000 in one square: let the others in between
     q.go(i);
     const phones = parse(q.read(PHONES)) || [], chain = /"wikidata":"/.test(q.read(BRAND) || '');
-    const web = (parse(q.read(SITES)) || []).map(cleanUrl).find(u => u && !isSocialOrDirectory(u));
-    const socials = (parse(q.read(SOCIALS)) || []).map(extractSocialHandle).filter(Boolean);
-    if (!(phones.length || web || socials.length || chain)) continue; // nothing to learn from it
+    // Many a shop has its Instagram, Facebook or WhatsApp where the website belongs.
+    const sites = (parse(q.read(SITES)) || []).map(cleanUrl).filter(Boolean), web = sites.find(u => !isSocialOrDirectory(u));
+    const pages = [...(parse(q.read(SOCIALS)) || []), ...sites], socials = pages.map(extractSocialHandle).filter(Boolean), facebook = pages.map(facebookPage).find(Boolean);
+    const mail = extractEmail((parse(q.read(EMAILS)) || []).join(' '));
+    if (!phones.length) phones.push(...sites.map(whatsappPhoneFromUrl).filter(Boolean));
+    if (!(phones.length || web || socials.length || facebook || mail || chain)) continue; // nothing to learn from it
     const name = String(q.read(NAME) || '').trim();
     if (!name || /permanently/.test(q.read(STATUS) || '')) continue;
     const p = { name, phones }, spot = { lat: latOf(y + q.y / q.extent), lng: lngOf(x + q.x / q.extent), kind: kindOf(q.read(TAXONOMY) || '', q.read(CATEGORY) || ''), seen: 0, numbers: phones.map(tail) };
@@ -91,7 +95,11 @@ async function placesIn(packed, x, y) {
     if (web) p.web = web;
     if (chain) p.chain = true;
     for (const s of socials) if (!p[s.platform]) p[s.platform] = s.handle;
-    if (!web && !chain && phones.length && +q.read(CONFIDENCE) >= 0.7) { // good enough to be shown as an extra
+    if (facebook) p.facebook = facebook.slice(FACEBOOK.length);
+    if (mail) p.mail = mail;
+    const sure = +q.read(CONFIDENCE); // how certain the map is that it is there, from 0 to 1
+    if (sure >= 0.9) p.sure = true;
+    if (!web && !chain && sure >= 0.7 && (phones.length || socials.length || facebook || mail)) { // good enough to be shown as an extra
       const a = (parse(q.read(ADDRESSES)) || [])[0] || {};
       p.address = [a.freeform, a.locality].filter(Boolean).join(', ') || null;
       const dates = (String(q.read(SOURCES) || '').match(/"update_time":"\d{4}-\d\d-\d\d/g) || []).map(t => day(t.slice(-10)));
@@ -99,7 +107,7 @@ async function placesIn(packed, x, y) {
     }
     kept.add(p, spot);
   }
-  if (bytes.length > 4e6 && global.gc) setImmediate(gc); // gives the big block back before the next one comes
+  if (bytes.length > 4e6 && global.gc) setImmediate(global.gc); // gives the big block back before the next one comes
   return kept.done();
 }
 const day = iso => +iso.replace(/-/g, ''); // "2026-03-31" → 20260331
@@ -186,7 +194,8 @@ async function match(biz, { country, area = '' } = {}) {
   ours.sort((a, b) => a.rank - b.rank);
   const first = f => { for (const { p } of ours) { const v = f(p); if (v) return v; } return null; };
   return {
-    website: first(p => p.web), instagram: first(p => p.instagram), tiktok: first(p => p.tiktok), chain: ours.some(o => o.p.chain),
+    website: first(p => p.web), instagram: first(p => p.instagram), tiktok: first(p => p.tiktok), facebook: first(p => p.facebook && FACEBOOK + p.facebook), email: first(p => p.mail),
+    chain: ours.some(o => o.p.chain),
     phone: first(p => p.phones.map(normalizePhone).find(n => isValidPhone(n, cc))),
     latin: first(p => namesOf(p).find(n => (n.match(/[a-z]/gi) || []).length >= 4)), // how the name is written in Latin letters
   };
@@ -207,26 +216,30 @@ const title = kind => { const k = kind.split('>').pop().replace(/_/g, ' '); retu
 
 // Reachable businesses of this kind without a website, nearest first. Only entries that
 // are likely to be real and current: known well enough, with a phone number, not a chain.
-async function nearby({ lat, lng, radiusKm = 5, category, country, limit = 40 }) {
+// `alone`: no other source is asked in this search. Then it looks further and longer, those
+// it is sure of come first, and those without a phone number last.
+async function nearby({ lat, lng, radiusKm = 5, category, country, limit = 40, alone = false }) {
   if (!enabled() || typeof lat !== 'number' || typeof lng !== 'number') return [];
   const cc = getCountryCode(country), fits = kindTest(category), year = day(new Date(Date.now() - 500 * DAY).toISOString().slice(0, 10));
-  const found = new Map(), around = squaresAround(lat, lng, Math.min(6, radiusKm)), until = Date.now() + 8000;
+  const found = new Map(), around = squaresAround(lat, lng, Math.min(alone ? 15 : 6, radiusKm)), until = Date.now() + (alone ? 20000 : 8000);
   for (const [n, { x, y, from }] of around.entries()) {
     // Enough that are nearer than anything in the squares to come? And better some than none when it takes long.
-    if (Date.now() > until || [...found.values()].filter(f => f.far <= from).length >= limit) break;
+    if (Date.now() > until || [...found.values()].filter(f => f.phone && f.far <= from).length >= limit) break;
     for (const next of around.slice(n + 1, n + 3)) square(next.x, next.y); // on their way meanwhile
     const s = await withTimeout(square(x, y), until - Date.now(), NOTHING);
     for (let i = 0; i < s.length; i++) {
       if (!s.seen[i] || (s.seen[i] > 1 && s.seen[i] < year)) continue;
       const far = haversineKm(lat, lng, s.lat[i], s.lng[i]);
       if (far > radiusKm || !fits(s.kindOf(i), () => namesOf(s.place(i)))) continue;
-      const p = s.place(i), phone = p.phones.map(normalizePhone).find(n => isValidPhone(n, cc)), key = phone && toNational(phone, cc);
-      if (!phone || (found.has(key) && found.get(key).far <= far)) continue;
-      found.set(key, { far, p, phone, kind: s.kindOf(i), lat: s.lat[i], lng: s.lng[i] });
+      const p = s.place(i), phone = p.phones.map(normalizePhone).find(n => isValidPhone(n, cc)) || null, social = p.instagram || p.tiktok;
+      if (!phone && !alone) continue;
+      const key = phone ? toNational(phone, cc) : p.name.toLowerCase();
+      if (found.has(key) && found.get(key).far <= far) continue;
+      found.set(key, { far, p, phone, last: alone ? (phone ? 0 : social ? 2 : 4) + (p.sure ? 0 : 1) : 0, kind: s.kindOf(i), lat: s.lat[i], lng: s.lng[i] });
     }
   }
-  return [...found.values()].sort((a, b) => a.far - b.far).slice(0, limit).map(({ p, phone, kind, ...at }) => ({
-    name: p.name, category: title(kind) || category, address: p.address, phone, website: null, lat: at.lat, lng: at.lng,
+  return [...found.values()].sort((a, b) => a.last - b.last || a.far - b.far).slice(0, limit).map(({ p, phone, kind, ...at }) => ({
+    name: p.name, category: title(kind) || category, address: p.address, phone, website: null, lat: at.lat, lng: at.lng, sure: !!p.sure, facebook: p.facebook && FACEBOOK + p.facebook, email: p.mail,
     instagramHint: p.instagram ? { handle: p.instagram, url: `https://www.instagram.com/${p.instagram}/` } : null, tiktokHint: p.tiktok,
   }));
 }

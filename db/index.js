@@ -193,7 +193,8 @@ db.exec(`CREATE TABLE IF NOT EXISTS outreach (
 )`);
 // What Claude sends is the exact text the owner approved, frozen at approval.
 for (const col of ['message TEXT', 'approved_at INTEGER', 'claimed_at INTEGER', 'note TEXT']) { try { db.exec('ALTER TABLE outreach ADD COLUMN ' + col); } catch (_) {} }
-try { db.exec('ALTER TABLE leads ADD COLUMN phone_source TEXT'); } catch (_) {} // 'listing' = the business's own Google listing, 'web' = read off another page, NULL = saved before this was tracked
+try { db.exec('ALTER TABLE leads ADD COLUMN phone_source TEXT'); } catch (_) {} // 'listing' = the business's own Google listing, 'map' = the open map only, 'web' = read off another page, NULL = saved before this was tracked
+try { db.exec('ALTER TABLE leads ADD COLUMN facebook_url TEXT'); } catch (_) {}
 try { db.exec('ALTER TABLE leads ADD COLUMN claude_checked_at INTEGER'); } catch (_) {} // Claude verified this business
 // Free sample websites, served at /s/<slug>.
 db.exec(`CREATE TABLE IF NOT EXISTS samples (
@@ -316,14 +317,14 @@ const q = {
       id, search_id, name, category, city, address, phone, website, website_status,
       rating, review_count, instagram_handle, instagram_followers, instagram_posts,
       instagram_posts_per_month, instagram_last_post, instagram_bio, instagram_url,
-      tiktok_handle, tiktok_url,
+      tiktok_handle, tiktok_url, facebook_url,
       linkedin_company_url, linkedin_owner_name, linkedin_owner_url,
       email, owner_email, ai_score, marketing_score, ai_reasoning, outreach_message, maps_url, lat, lng, photo_url, owner_phone, possible_website, phone_source
     ) VALUES (
       @id, @search_id, @name, @category, @city, @address, @phone, @website, @website_status,
       @rating, @review_count, @instagram_handle, @instagram_followers, @instagram_posts,
       @instagram_posts_per_month, @instagram_last_post, @instagram_bio, @instagram_url,
-      @tiktok_handle, @tiktok_url,
+      @tiktok_handle, @tiktok_url, @facebook_url,
       @linkedin_company_url, @linkedin_owner_name, @linkedin_owner_url,
       @email, @owner_email, @ai_score, @marketing_score, @ai_reasoning, @outreach_message, @maps_url, @lat, @lng, @photo_url, @owner_phone, @possible_website, @phone_source
     )

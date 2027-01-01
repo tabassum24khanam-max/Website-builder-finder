@@ -1,7 +1,7 @@
 // OpenStreetMap Overpass API — find businesses by category in an area
 // No API key, no bot detection, includes a built-in "no website" filter.
 
-const { isSocialOrDirectory, extractSocialHandle, cleanUrl } = require('./util');
+const { isSocialOrDirectory, extractSocialHandle, facebookPage, extractEmail, cleanUrl } = require('./util');
 const { findPlaces } = require('../public/places');
 
 // Category → OSM tags / aliases now live in ./categories (shared with the
@@ -241,12 +241,15 @@ function parseElements(data, category, limit, log, centerLat, centerLng) {
     const rawWebsite = t.website || t['contact:website'] || t.url || null;
     const igTag = t['contact:instagram'] ? extractSocialHandle(t['contact:instagram']) || (/^[A-Za-z0-9._]{2,30}$/.test(t['contact:instagram']) ? { platform: 'instagram', handle: t['contact:instagram'].replace(/^@/, '') } : null) : null;
     const social = igTag || (rawWebsite && isSocialOrDirectory(rawWebsite) ? extractSocialHandle(rawWebsite) : null);
+    const fb = t['contact:facebook'] || t.facebook || '';
 
     return {
       name: t.name,
       category: prettyCategory(t) || category,
       address: addrParts.length ? addrParts.join(', ') : (t['addr:full'] || null),
-      phone: t.phone || t['contact:phone'] || t['contact:mobile'] || null,
+      phone: t.phone || t['contact:phone'] || t['contact:mobile'] || t['contact:whatsapp'] || null,
+      email: extractEmail(t.email || t['contact:email']),
+      facebook: facebookPage(/[./]/.test(fb) ? fb : fb && 'facebook.com/' + fb) || facebookPage(rawWebsite),
       website: (rawWebsite && isSocialOrDirectory(rawWebsite)) ? null : cleanUrl(rawWebsite),
       instagramHint: social?.platform === 'instagram' ? { handle: social.handle, url: `https://www.instagram.com/${social.handle}/` } : null,
       tiktokHint: social?.platform === 'tiktok' ? social.handle : null,

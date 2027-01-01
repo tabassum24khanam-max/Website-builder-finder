@@ -255,6 +255,7 @@
   .mode-btn .mode-title { font-weight:600; font-size:13px; }
   .mode-btn .mode-sub { font-size:11.5px; color:var(--text-dim); }
   .mode-btn.selected { border-color:var(--amber); background:var(--amber-glow); }
+  .free-style .not-free { opacity:.45; pointer-events:none; }
   .cost-line { font-size:12.5px; color:var(--text-dim); margin-top:8px; padding:8px 10px; background:var(--surface2); border:1px solid var(--border); border-radius:var(--radius); }
   .cost-line strong { color:var(--text); }
   .chip-group-title { font-size: 11px; font-weight: 600; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.4px; margin: 10px 0 6px; }
@@ -1486,7 +1487,7 @@
       <h2>Never run out of businesses to pitch.</h2>
       <p>Pick a kind of business and a place. You get a list of businesses with no website, the best ones first.</p>
       <div class="auth-brand-feature"><span class="check">✓</span> 5 free searches, no card required</div>
-      <div class="auth-brand-feature"><span class="check">✓</span> Phone numbers, plus Instagram and TikTok when we find them</div>
+      <div class="auth-brand-feature"><span class="check">✓</span> Phone numbers, plus e-mail, Instagram, Facebook and TikTok when we find them</div>
       <div class="auth-brand-feature"><span class="check">✓</span> Export to Excel or PDF anytime</div>
     </div>
     <div class="auth-form-panel">
@@ -1724,6 +1725,7 @@
           <label class="msg-dim">Where?<input id="st-where" class="st-in" maxlength="200" placeholder="Area and city, or a Google Maps link"></label>
           <div class="msg-dim" style="margin-top:4px;">How far?</div>
           <div class="msg-row" style="grid-template-columns:repeat(3,1fr);margin-bottom:10px;" id="st-km"></div>
+          <label class="msg-dim" style="display:flex;gap:8px;align-items:center;margin-bottom:10px;cursor:pointer;"><input type="checkbox" id="st-free" style="accent-color:var(--amber);width:16px;height:16px;flex:none;"> Free search: 0 credits, but look each business up on Google first</label>
           <button class="msg-b go" id="st-find">Find 10 businesses</button>
           <button class="msg-b" onclick="navigateTo('new-search')" style="margin-top:8px;">More options: street, postal code, map pin, how many</button>
           <div class="msg-dim" id="st-status" role="status" style="margin-top:10px;"></div>
@@ -1897,7 +1899,7 @@
           </div>
         </div>
 
-        <div class="form-group" style="margin-bottom:16px;">
+        <div class="form-group not-free" style="margin-bottom:16px;">
           <label class="form-label">AI deep research</label>
             <label id="ai-mode-label" style="display:flex;align-items:center;gap:8px;padding:10px 12px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);cursor:pointer;font-size:13px;" title="Without AI the app finds the businesses and checks them with simple rules. With AI deep research, an AI also reads what Google says about each one and removes big brands, wrong numbers and businesses that already have a website.">
               <input type="checkbox" id="ai-mode" onchange="updateAiModeName()" style="accent-color:var(--amber);width:16px;height:16px;cursor:pointer;">
@@ -1914,6 +1916,9 @@
             <button type="button" class="mode-btn" data-mode="thorough" onclick="setSearchMode('thorough')">
               <span class="mode-title">🔍 Thorough</span><span class="mode-sub">Slower · also hunts for Instagram, TikTok and more phone numbers<span class="owner-send"> · costs more</span></span>
             </button>
+            <button type="button" class="mode-btn owner-send" data-mode="free" onclick="setSearchMode('free')" style="grid-column:1/-1;">
+              <span class="mode-title">🆓 Free</span><span class="mode-sub">0 credits · uses the free map and what the app remembers · look a business up on Google before you write to it</span>
+            </button>
           </div>
         </div>
 
@@ -1924,7 +1929,7 @@
           </label>
         </div>
 
-        <div class="form-group" style="margin-bottom:16px;">
+        <div class="form-group not-free" style="margin-bottom:16px;">
           <label style="display:flex;align-items:flex-start;gap:8px;padding:10px 12px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);cursor:pointer;font-size:13px;">
             <input type="checkbox" id="fresh-results" style="accent-color:var(--amber);width:16px;height:16px;cursor:pointer;margin-top:2px;">
             <span>🔄 <strong>Fresh results</strong> — ignore saved lookups<br><span style="color:var(--text-dim);font-size:12px;">Repeat searches normally reuse saved answers, which is faster. Tick to look everything up again.<span class="owner-send"> Costs more.</span></span></span>
@@ -2330,6 +2335,7 @@ const LEAD_FIELD_MAP = [
   ['instagram_posts', 'instagramPosts'], ['instagram_posts_per_month', 'instagramPostsPerMonth'],
   ['instagram_last_post', 'instagramLastPost'], ['instagram_bio', 'instagramBio'],
   ['instagram_url', 'instagramUrl'], ['tiktok_handle', 'tiktokHandle'], ['tiktok_url', 'tiktokUrl'],
+  ['facebook_url', 'facebookUrl'],
   ['website_status', 'websiteStatus'], ['website_summary', 'websiteSummary'],
   ['ai_score', 'aiScore'], ['marketing_score', 'marketingScore'], ['ai_reasoning', 'aiReasoning'],
   ['outreach_message', 'outreachMessage'], ['maps_url', 'mapsUrl'], ['photo_url', 'photoUrl'],
@@ -2417,6 +2423,8 @@ function setupStart() {
   sel.add(new Option('Something else…', ''));
   try { const last = localStorage.getItem('lh_start_cat'); if (last && [...sel.options].some(o => o.value === last)) sel.value = last; } catch (_) {}
   sel.onchange = () => { stEl('st-custom').style.display = sel.value ? 'none' : ''; };
+  try { stEl('st-free').checked = localStorage.getItem('lh_start_free') === '1'; } catch (_) {}
+  stEl('st-free').onchange = () => { try { localStorage.setItem('lh_start_free', stEl('st-free').checked ? '1' : ''); } catch (_) {} };
   const km = () => { stEl('st-km').innerHTML = [5, 10, 20].map(n => `<button class="msg-b${n === startKm ? ' go' : ''}" aria-pressed="${n === startKm}" data-km="${n}">${n} km</button>`).join(''); };
   km();
   stEl('st-km').onclick = (e) => { const b = e.target.closest('[data-km]'); if (b) { startKm = Number(b.dataset.km); km(); } };
@@ -2446,7 +2454,7 @@ async function startFind() {
       const p = (await Promise.race([lookUpPlace(where), new Promise(r => setTimeout(r, 4000))]) || [])[0];
       if (p && p.small) place = { location: where, country: p.country, lat: p.lat, lng: p.lng }; // a district: search right around it
     }
-    const r = await apiFetch('/api/searches', { method: 'POST', body: JSON.stringify({ category, ...place, radius_km: startKm, count: 10, no_website_only: true, skip_seen: true, mode: 'efficient' }) });
+    const r = await apiFetch('/api/searches', { method: 'POST', body: JSON.stringify({ category, ...place, radius_km: startKm, count: 10, no_website_only: true, skip_seen: true, mode: stEl('st-free').checked ? 'free' : 'efficient' }) });
     const d = await r.json();
     if (!r.ok) throw new Error(d.error);
     try { localStorage.setItem('lh_start_cat', category); localStorage.setItem('lh_start_where', where); } catch (_) {}
@@ -2849,7 +2857,7 @@ function handleWsEvent(data) {
       handleLeadUpdated(data.lead);
       break;
     case 'search_cost':
-      if (data.searchId === state.activeSearchId) showCost(data.cost, searchMode === 'efficient' ? '⚡ Efficient' : '🔍 Thorough');
+      if (data.searchId === state.activeSearchId) showCost(data.cost, modeName(data.mode));
       break;
     case 'search_started':
       handleSearchStarted(data.search);
@@ -2985,7 +2993,7 @@ async function startSearch(opts = {}) {
       lat: pickerState.lat || null,
       lng: pickerState.lng || null,
       no_website_only: noWebsiteOnly,
-      ai_mode: aiMode,
+      ai_mode: aiMode && searchMode !== 'free',
       exclude_names: isResearch ? Array.from(state.researchExcludeNames) : [],
       skip_seen: !!(document.getElementById('skip-seen') && document.getElementById('skip-seen').checked),
       mode: searchMode,
@@ -2994,7 +3002,7 @@ async function startSearch(opts = {}) {
 
     appendLog('info', isResearch
       ? `Re-searching ${category} in ${location}${country ? ', ' + country : ''} — excluding ${payload.exclude_names.length} already found…`
-      : `Starting AI search: ${category} in ${location}${country ? ', ' + country : ''}…`);
+      : `Starting: ${category} in ${location}${country ? ', ' + country : ''}…`);
 
     const res = await apiFetch('/api/searches', { method: 'POST', body: JSON.stringify(payload) });
     if (!res.ok) {
@@ -3140,7 +3148,7 @@ async function showFinalCost(searchId, leads) {
     const r = await apiFetch(`/api/searches/${searchId}`); if (!r.ok) return;
     const s = await r.json(); if (!s.cost) return;
     const per = leads > 0 ? ` · ${(s.cost.serperCredits / leads).toFixed(1)} credits per lead` : '';
-    showCost(s.cost, (s.mode === 'efficient' ? '⚡ Efficient' : '🔍 Thorough') + ' · final');
+    showCost(s.cost, modeName(s.mode) + ' · final');
     const el = document.getElementById('cost-line'); if (el && per) el.innerHTML += per;
     const mine = state.allSearches.find(x => (x.id || x._id) === searchId); if (mine) { mine.cost = s.cost; mine.mode = s.mode; }
   } catch (_) {}
@@ -3412,6 +3420,7 @@ function buildWebsitePrompt(lead) {
   const igUrl = lead.instagram_url || lead.instagramUrl || (igHandle ? `https://www.instagram.com/${igHandle}/` : '');
   const ttHandle = (lead.tiktok_handle || lead.tiktokHandle || '').replace('@', '');
   const ttUrl = lead.tiktok_url || lead.tiktokUrl || (ttHandle ? `https://www.tiktok.com/@${ttHandle}` : '');
+  const fbUrl = lead.facebook_url || '';
   const mapsUrl = lead.maps_url || lead.mapsUrl || lead.googleMapsUrl || '';
   const gUrl = googleSearchUrl(lead);
   const site = lead.website || '';
@@ -3420,6 +3429,7 @@ function buildWebsitePrompt(lead) {
   const links = [
     igUrl && `- Instagram: ${igUrl}`,
     ttUrl && `- TikTok: ${ttUrl}`,
+    fbUrl && `- Facebook: ${fbUrl}`,
     `- Google (their listing & reviews): ${gUrl}`,
     mapsUrl && `- Google Maps (share link): ${mapsUrl}`,
     site && `- Current website: ${site}`,
@@ -3434,7 +3444,7 @@ THE BUSINESS
 ${links}
 
 STEP 1 — RESEARCH THEM FIRST (do this before designing anything)
-Open the links above and study this business like a designer visiting in person: their photos, menu/services, prices, vibe, how they talk to customers, and what reviewers praise most. ${igUrl ? 'Their Instagram is the best window into their real brand — note the colors, style and their best photos. ' : ''}Build on what THEY are, not a generic template.
+Open the links above and study this business like a designer visiting in person: their photos, menu/services, prices, vibe, how they talk to customers, and what reviewers praise most. ${igUrl || fbUrl ? `Their ${igUrl ? 'Instagram' : 'Facebook page'} is the best window into their real brand — note the colors, style and their best photos. ` : ''}Build on what THEY are, not a generic template.
 
 STEP 2 — DESIGN DIRECTION
 - They are a ${category}, so default color scheme: ${paletteFor(category)}.
@@ -3448,13 +3458,13 @@ STEP 3 — SECTIONS TO BUILD (one page, top to bottom)
       ? 'Menu — an EXPANDABLE menu: group items by category (e.g. Coffee / Food / Desserts or Starters / Mains / Drinks). Show 4-6 signature items open by default; every other category collapses behind a tap-to-expand header (accordion). Each item: name, one-line description, price placeholder. Source real items from their Instagram/Google photos where possible.'
       : 'Services — an EXPANDABLE services list: the 4-6 main services visible with benefit-led one-liners; details (scope, duration, from-price) expand on tap (accordion).'}
 4. Reviews — feature ${rating ? `the ${rating}${reviews ? ` (${reviews} Google reviews)` : ''}` : 'their Google rating'} prominently, and pull 2-3 REAL short review quotes from the Google link above (use reviewers' first names only).
-5. Gallery — 4-6 photo slots${igUrl ? ' (source from their Instagram)' : ''}.
+5. Gallery — 4-6 photo slots${igUrl ? ' (source from their Instagram)' : fbUrl ? ' (source from their Facebook page)' : ''}.
 6. Location & hours — embedded Google map${mapsUrl ? ` (${mapsUrl})` : ''}, address, opening hours.
-7. Footer — phone (tap-to-call tel: link)${waDigits ? `, WhatsApp (https://wa.me/${waDigits})` : phone ? ', WhatsApp (wa.me link — convert the phone above to international format first)' : ''}${igUrl ? ', Instagram' : ''}${ttUrl ? ', TikTok' : ''}, address.
+7. Footer — phone (tap-to-call tel: link)${waDigits ? `, WhatsApp (https://wa.me/${waDigits})` : phone ? ', WhatsApp (wa.me link — convert the phone above to international format first)' : ''}${lead.email ? `, e-mail (${lead.email})` : ''}${igUrl ? ', Instagram' : ''}${ttUrl ? ', TikTok' : ''}${fbUrl ? ', Facebook' : ''}, address.
 
 REQUIREMENTS
 - Mobile-first and fast; semantic HTML; large tap targets for call/WhatsApp.
-- Social links are NOT optional: ${igUrl ? `a visible “Follow on Instagram” button (${igUrl})` : 'social buttons for any profiles you find in Step 1'}${ttUrl ? ` and a TikTok button (${ttUrl})` : ''} must appear in the page body AND the footer.
+- Social links are NOT optional: ${igUrl ? `a visible “Follow on Instagram” button (${igUrl})` : fbUrl ? `a visible “Find us on Facebook” button (${fbUrl})` : 'social buttons for any profiles you find in Step 1'}${ttUrl ? ` and a TikTok button (${ttUrl})` : ''} must appear in the page body AND the footer.
 - The map + address live at the BOTTOM of the page (Location section just above the footer).
 - SEO: title “${name} — ${category}${city ? ` in ${city}` : ''}”, meta description from the About text, LocalBusiness JSON-LD (name, phone, address, rating).
 ${arabic ? '- Bilingual-ready: include Arabic (RTL) support alongside English.\n' : ''}- No stock-photo clichés and no lorem ipsum — every word should sound like it was written for ${name} specifically.
@@ -3486,7 +3496,7 @@ function buildLeadCard(lead) {
   const phone = lead.phone || '';
   const email = lead.email || '';
   const ig = lead.instagram || lead.instagramHandle || '';
-  const tt = lead.tiktok_handle || lead.tiktokHandle || '';
+  const tt = lead.tiktok_handle || lead.tiktokHandle || '', fb = safeUrl(lead.facebook_url);
   const address = lead.address || '';
   const linkedin = lead.linkedin_owner_name || '';
   const reasoning = lead.ai_reasoning || '';
@@ -3513,6 +3523,7 @@ function buildLeadCard(lead) {
       ${email ? `<div class="lead-card-row">✉️ <span class="truncate">${escHtml(email)}</span></div>` : ''}
       ${ig ? `<div class="lead-card-row">📸 <span class="truncate">@${escHtml(ig.replace('@',''))}</span></div>` : ''}
       ${tt ? `<div class="lead-card-row">🎵 <span class="truncate">@${escHtml(tt.replace('@',''))}</span></div>` : ''}
+      ${fb ? `<div class="lead-card-row"><a href="${escHtml(fb)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:var(--blue);text-decoration:none;">📘 Facebook page</a></div>` : ''}
       ${maybeSiteOf(lead) ? `<div class="lead-card-row">${maybeSiteHtml(lead)}</div>` : ''}
       <div class="lead-card-row"><a href="${googleSearchUrl(lead)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:var(--blue);text-decoration:none;">🔎 Open on Google</a></div>
     </div>
@@ -3552,10 +3563,11 @@ function pickAllLeads() {
 // Everything a business has online in one cell, so the list has no empty columns.
 function onlineCell(lead) {
   const at = h => '@' + escHtml(String(h).replace('@', '')), li = safeUrl(lead.linkedin || lead.linkedinCompanyUrl || lead.linkedin_company_url);
-  const ig = lead.instagram || lead.instagramHandle || lead.instagram_handle, tt = lead.tiktokHandle || lead.tiktok_handle;
+  const ig = lead.instagram || lead.instagramHandle || lead.instagram_handle, tt = lead.tiktokHandle || lead.tiktok_handle, fb = safeUrl(lead.facebook_url);
   const has = [
     ig && `<span class="truncate">📸 ${at(ig)}</span>`,
     tt && `<span class="truncate">🎵 ${at(tt)}</span>`,
+    fb && `<a href="${escHtml(fb)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:var(--blue)">📘 Facebook</a>`,
     lead.email && `<a class="truncate" href="mailto:${escHtml(lead.email)}" onclick="event.stopPropagation()" style="color:var(--blue)">✉️ ${escHtml(lead.email)}</a>`,
     li && `<a href="${escHtml(li)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:var(--blue)">💼 LinkedIn</a>`,
   ].filter(Boolean).join('');
@@ -3669,7 +3681,7 @@ function copyToClipboard(leadId) {
   const email = lead.email || '';
   const at = h => String(h || '').replace('@', '');
   const ig = at(lead.instagram || lead.instagramHandle || lead.instagram_handle), tt = at(lead.tiktokHandle || lead.tiktok_handle);
-  const text = [name, phone, email, ig && 'Instagram: @' + ig, tt && 'TikTok: @' + tt, lead.address].filter(Boolean).join('\n');
+  const text = [name, phone, email, ig && 'Instagram: @' + ig, tt && 'TikTok: @' + tt, lead.facebook_url && 'Facebook: ' + lead.facebook_url, lead.address].filter(Boolean).join('\n');
 
   navigator.clipboard.writeText(text).then(
     () => showToast('success', '📋', 'Lead info copied!'),
@@ -3801,6 +3813,10 @@ function openLeadModal(id) {
             return `<a href="${escHtml(link)}" target="_blank">🎵 @${escHtml(h||'tiktok')}</a>`;
           })()}</div>
         </div>
+        ${safeUrl(lead.facebook_url) ? `<div class="detail-item">
+          <div class="detail-label">Facebook</div>
+          <div class="detail-value"><a href="${escHtml(safeUrl(lead.facebook_url))}" target="_blank" rel="noopener">📘 Open their page</a></div>
+        </div>` : ''}
         ${(()=>{
           const url = safeUrl(lead.linkedin_company_url||lead.linkedinCompanyUrl||lead.linkedin);
           return url ? `<div class="detail-item">
@@ -3984,7 +4000,7 @@ function renderHistory() {
       <div class="history-card-header">
         <div>
           <div class="history-card-title">${escHtml(search.category || '–')} in ${escHtml(search.location || '–')}</div>
-          <div class="history-card-date">${fmtWhen(search.createdAt)} · ${search.mode === 'efficient' ? '⚡ Efficient' : '🔍 Thorough'}</div>
+          <div class="history-card-date">${fmtWhen(search.createdAt)} · ${modeName(search.mode)}</div>
         </div>
         <div style="display:flex;gap:6px;align-items:flex-start">
           ${runBadgeHtml(status)}
@@ -4585,10 +4601,9 @@ function loadOwnerModeStats() {
   const el = document.getElementById('owner-mode-stats'); if (!el) return;
   apiFetch('/api/owner/mode-stats').then(r => r.json()).then(rows => {
     if (!Array.isArray(rows) || !rows.length) { el.innerHTML = '<div id="owner-memory" style="font-size:12.5px;margin:6px 0;"></div><div style="font-size:12px;">Run a few searches in each style to compare them here.</div>'; loadOwnerMemory(); return; }
-    const label = { efficient: '⚡ Efficient', thorough: '🔍 Thorough' };
     el.innerHTML = `<div id="owner-memory" style="font-size:12.5px;margin:6px 0 10px;"></div><div style="font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:.4px;margin:6px 0;">Average per search (30 days)</div>
       <div class="table-wrap"><table><thead><tr><th>Style</th><th>Searches</th><th>Serper credits</th><th>AI requests</th><th>Leads</th><th>Credits / lead</th><th>≈ $</th></tr></thead><tbody>
-      ${rows.map(r => `<tr><td>${label[r.mode] || escHtml(r.mode)}</td><td>${r.searches}</td><td>${r.avgCredits}</td><td>${r.avgAiRequests}</td><td>${r.avgLeads}</td><td>${r.creditsPerLead ?? '–'}</td><td>$${r.avgUsd.toFixed(3)}</td></tr>`).join('')}
+      ${rows.map(r => `<tr><td>${modeName(r.mode)}</td><td>${r.searches}</td><td>${r.avgCredits}</td><td>${r.avgAiRequests}</td><td>${r.avgLeads}</td><td>${r.creditsPerLead ?? '–'}</td><td>$${r.avgUsd.toFixed(3)}</td></tr>`).join('')}
       </tbody></table></div>`;
     loadOwnerMemory();
   }).catch(() => {});
@@ -5402,13 +5417,16 @@ let authGateReturnTo = 'app'; // 'app' | 'landing' — where closeAuthGate() goe
 
 let resetToken = null; // set when the page was opened from an emailed reset link
 
-// ── Search style (Efficient / Thorough) ─────────────────────────────────────
+// ── Search style (Efficient / Thorough, and Free for the owner) ─────────────
+const MODE_NAMES = { efficient: '⚡ Efficient', thorough: '🔍 Thorough', free: '🆓 Free' };
+function modeName(m) { return MODE_NAMES[m] || MODE_NAMES.thorough; } // a search from before there were styles looked at everything
 let searchMode = 'efficient';
-try { const m = localStorage.getItem('lh_mode'); if (m === 'efficient' || m === 'thorough') searchMode = m; } catch (_) {}
+try { const m = localStorage.getItem('lh_mode'); if (MODE_NAMES[m]) searchMode = m; } catch (_) {}
 function setSearchMode(m) {
-  searchMode = m === 'efficient' ? 'efficient' : 'thorough';
+  searchMode = MODE_NAMES[m] ? m : 'thorough';
   try { localStorage.setItem('lh_mode', searchMode); } catch (_) {}
   document.querySelectorAll('#mode-picker .mode-btn').forEach(b => b.classList.toggle('selected', b.dataset.mode === searchMode));
+  document.getElementById('page-new-search').classList.toggle('free-style', searchMode === 'free'); // no AI and no new look-ups in it
 }
 document.addEventListener('DOMContentLoaded', () => setSearchMode(searchMode));
 setSearchMode(searchMode);
@@ -5728,6 +5746,7 @@ function applyOwnerUI(isOwner) {
   document.getElementById('nav-messages').style.display = isOwner ? '' : 'none';
   document.getElementById('nav-start').style.display = isOwner ? '' : 'none';
   document.body.classList.toggle('is-owner', !!isOwner);
+  if (!isOwner && searchMode === 'free') setSearchMode('efficient');
   if (state.uiFor !== isOwner) { // once per login, so a finished search never closes what you opened
     state.uiFor = isOwner;
     let saved = null; try { saved = localStorage.getItem('lh_more'); } catch (_) {}
@@ -5953,7 +5972,7 @@ const PRICING_CARDS = [
     features: [
       ['✓', '5 searches in total', true],
       ['✓', 'Up to 6 businesses per search, up to 5 km', true],
-      ['✓', 'Phone numbers, Instagram and TikTok', true],
+      ['✓', 'Phone numbers, plus e-mail and social pages when found', true],
       ['✓', 'Excel and PDF download', true],
       ['✗', 'AI deep research', false],
     ],
@@ -5969,7 +5988,7 @@ const PRICING_CARDS = [
     features: [
       ['✓', '60 searches a month', true],
       ['✓', 'Up to 20 businesses per search, up to 20 km', true],
-      ['✓', 'Phone numbers, Instagram and TikTok', true],
+      ['✓', 'Phone numbers, plus e-mail and social pages when found', true],
       ['✓', 'Excel and PDF download', true],
       ['✓', 'Search again and skip businesses you already have', true],
       ['✓', '5 AI deep research searches a month', true],
@@ -5982,7 +6001,7 @@ const PRICING_CARDS = [
     features: [
       ['✓', '150 searches a month', true],
       ['✓', 'Up to 50 businesses per search, up to 50 km', true],
-      ['✓', 'Phone numbers, Instagram and TikTok', true],
+      ['✓', 'Phone numbers, plus e-mail and social pages when found', true],
       ['✓', 'Excel and PDF download', true],
       ['✓', 'Search again and skip businesses you already have', true],
       ['✓', '20 AI deep research searches a month', true],

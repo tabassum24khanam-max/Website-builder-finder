@@ -18,15 +18,17 @@ function newMeter() {
 // mode: 'efficient' | 'thorough'. saver: only map views and what is free or remembered,
 // no paid look-up of single businesses (the safety limit, see db/tiers.js). ceiling: a
 // search that has used this many credits goes on as a saver, so none can run away.
+// free: the owner's third style. Nothing is paid for, not even a map view.
 // onSpend(usd): called for every paid request. spent(): what this customer has cost this
 // month. From `stop` on a search may pay for its first map view only, from `most` on for nothing.
-function createContext({ searchId, mode, onChange, onSpend, spent = () => 0, stop = Infinity, most = Infinity, fresh = false, saver = false, ceiling = Infinity }) {
+function createContext({ searchId, mode, onChange, onSpend, spent = () => 0, stop = Infinity, most = Infinity, fresh = false, saver = false, free = false, ceiling = Infinity }) {
   const ac = new AbortController();
   let timer = null;
   const ctx = {
-    searchId, mode: mode === 'efficient' ? 'efficient' : 'thorough', fresh: !!fresh, saver: !!saver, ceiling,
+    searchId, mode: mode === 'efficient' ? 'efficient' : 'thorough', free: !!free, fresh: !!fresh && !free, saver: !!(saver || free), ceiling,
     meter: newMeter(), ac,
     overLimit(path) {
+      if (this.free) return true;
       if (stop === Infinity && most === Infinity) return false;
       const s = spent();
       return s >= most || (s >= stop && !(path === '/maps' && !this.meter.serperCredits));
@@ -79,7 +81,8 @@ function addCacheHit() { const c = current(); if (c) { c.meter.cacheHits += 1; c
 function addSkippedFree() { const c = current(); if (c) { c.meter.skippedFree += 1; c.touch(); } }
 const isEfficient = () => { const c = current(); return !!(c && c.mode === 'efficient'); };
 const isSaver = () => { const c = current(); return !!(c && (c.saver || c.meter.serperCredits >= c.ceiling || c.overLimit())); };
+const isFree = () => { const c = current(); return !!(c && c.free); };
 const isOverLimit = path => { const c = current(); return !!(c && c.overLimit(path)); };
 const isCancelled = () => { const c = current(); return !!(c && c.cancelled()); };
 
-module.exports = { createContext, current, runWith, addSerper, addAI, addCacheHit, addMemoryHit, isFresh, addSkippedFree, isEfficient, isSaver, isOverLimit, isCancelled, costOf, newMeter };
+module.exports = { createContext, current, runWith, addSerper, addAI, addCacheHit, addMemoryHit, isFresh, addSkippedFree, isEfficient, isSaver, isFree, isOverLimit, isCancelled, costOf, newMeter };

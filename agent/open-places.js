@@ -3,7 +3,7 @@
 // month. A few small squares of it are read around the searched spot, straight from the
 // public files, so it costs nothing and nothing has to be installed.
 //
-//   match(biz, where)   what it knows about a business Google listed: { website, phone, instagram, tiktok, chain } or null.
+//   match(biz, where)   what it knows about a business Google listed: { website, phone, email, facebook, instagram, tiktok, chain } or null.
 //                       If it knows their website, the paid look-up of that business is not needed at all.
 //   nearby({…})         reachable businesses of the searched kind without a website, nearest first.
 //
@@ -73,7 +73,7 @@ function ask(what, args, ms) {
 const at = p => p && typeof p.lat === 'number' && typeof p.lng === 'number';
 
 const match = (biz, where) => (at(biz) ? ask('match', [{ name: biz.name, phone: biz.phone, lat: biz.lat, lng: biz.lng }, where], 7000) : Promise.resolve(null));
-const nearby = async (o) => (at(o) ? (await ask('nearby', [o], 12000)) || [] : []);
+const nearby = async (o) => (at(o) ? (await ask('nearby', [o], o.alone ? 24000 : 12000)) || [] : []);
 const warm = (lat, lng) => { if (at({ lat, lng })) ask('warm', [lat, lng], 9000); };
 
 module.exports = { match, nearby, warm, enabled };

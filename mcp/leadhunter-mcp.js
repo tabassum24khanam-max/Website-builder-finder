@@ -71,7 +71,7 @@ function collector(searchId, userId) {
 }
 
 const LEAD_FIELDS = ['id', 'name', 'category', 'city', 'address', 'phone', 'owner_phone', 'email', 'owner_email', 'website', 'website_status',
-  'rating', 'review_count', 'instagram_handle', 'instagram_followers', 'instagram_url', 'tiktok_handle', 'tiktok_url',
+  'rating', 'review_count', 'instagram_handle', 'instagram_followers', 'instagram_url', 'tiktok_handle', 'tiktok_url', 'facebook_url',
   'linkedin_company_url', 'linkedin_owner_name', 'maps_url', 'ai_score', 'ai_reasoning', 'outreach_message', 'status', 'notes'];
 const compact = (l) => { const o = {}; for (const k of LEAD_FIELDS) if (l[k] !== null && l[k] !== undefined && l[k] !== '') o[k] = l[k]; return o; };
 
@@ -79,7 +79,7 @@ const EDITABLE = {
   phone: 'text', owner_phone: 'text', email: 'text', owner_email: 'text', address: 'text',
   website: 'text', website_status: 'text',
   instagram_handle: 'text', instagram_url: 'text', instagram_followers: 'int', instagram_bio: 'text',
-  tiktok_handle: 'text', tiktok_url: 'text',
+  tiktok_handle: 'text', tiktok_url: 'text', facebook_url: 'text',
   linkedin_company_url: 'text', linkedin_owner_name: 'text', linkedin_owner_url: 'text',
   ai_score: 'int', marketing_score: 'int', ai_reasoning: 'text', outreach_message: 'text',
   status: 'text', notes: 'text',
@@ -106,7 +106,7 @@ const TOOLS = [
         count: { type: 'number', description: 'How many leads to save (3–50). Default 10.' },
         no_website_only: { type: 'boolean', description: 'Only keep businesses with no real website (default true).' },
         exclude_names: { type: 'array', items: { type: 'string' }, description: 'Extra business names to skip.' },
-        mode: { type: 'string', enum: ['efficient', 'thorough'], description: "'efficient' = cheaper (fewer lookups, reuses recent results); 'thorough' (default) = everything." },
+        mode: { type: 'string', enum: ['efficient', 'thorough', 'free'], description: "'efficient' = cheaper (fewer lookups, reuses recent results); 'thorough' (default) = everything; 'free' = no search credits at all, free map data only." },
         skip_seen: { type: 'boolean', description: 'Skip businesses already found in earlier searches of this category and place, so repeat scans show NEW ones (default true).' },
       },
       required: ['category', 'location'],
@@ -188,7 +188,7 @@ const handlers = {
     for (const n of (Array.isArray(a.exclude_names) ? a.exclude_names : [])) excl.set(String(n).toLowerCase(), n);
     if (a.skip_seen !== false) for (const n of previouslySeenNames(o.user.id, category, city, { noWebsiteOnly: a.no_website_only !== false })) excl.set(String(n).toLowerCase(), n);
     Object.assign(search, {
-      lat, lng, no_website_only: a.no_website_only !== false, aiMode: false, mode: a.mode === 'efficient' ? 'efficient' : 'thorough',
+      lat, lng, no_website_only: a.no_website_only !== false, aiMode: false, mode: ['efficient', 'free'].includes(a.mode) ? a.mode : 'thorough',
       excludeNames: [...excl.values()].slice(0, 1000),
       neighborhood: null, city, zip: /^\d{4,6}$/.test(location) ? location : null,
     });

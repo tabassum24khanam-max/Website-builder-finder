@@ -1,7 +1,13 @@
 # Deploying LeadHunter AI on Railway (fresh start)
 
-The old Railway project is gone, so everything below is a clean setup. About
-20 minutes. Order matters — the **Volume** step protects your customers' data.
+**You have an old account whose trial ended?** Do this first: Plans page →
+**Downgrade to Free** ($0) → redeploy the service → log in as owner → Owner →
+**Download backup**. Volumes of an ended trial are deleted after 30 days.
+
+Everything below is a clean setup, for a new account. About 20 minutes. Order
+matters — the **Volume** step protects your customers' data. The app fits the
+**Free** plan: 0.5 GB of memory, one volume of 0.5 GB, $5 of use a month. It sleeps
+when nobody uses it and wakes up with the first visit.
 
 ## 1. Create the project
 1. railway.app → **New Project → Deploy from GitHub repo** → pick `website-builder-finder`, branch `claude/inspiring-shannon-crcCD`.
@@ -9,7 +15,7 @@ The old Railway project is gone, so everything below is a clean setup. About
 
 ## 2. Add a Volume (do this before real users sign up)
 Service → **Volumes → New Volume → mount path `/data`**. Without it, every redeploy wipes all users, subscriptions and leads.
-Then open the service's **Backups** tab and switch on the **Daily** schedule. That is the copy to go back to if something ever goes wrong.
+On a paid plan, open the service's **Backups** tab too and switch on the **Daily** schedule. On the Free plan, press Owner → **Download backup** once a week instead.
 
 ## 3. Public domain
 Service → **Settings → Networking → Generate Domain**. Copy the URL (e.g. `https://xxx.up.railway.app`).
@@ -37,6 +43,7 @@ Billing (start in sandbox — leave `PAYPAL_MODE` unset): `PAYPAL_CLIENT_ID`, `P
 
 ## 5. Log in as owner
 Open the site → **Log in** → your `OWNER_EMAIL` + `OWNER_PASSWORD` → **Owner** in the sidebar. The *Setup checklist* there shows what is still missing.
+Coming from another account? Owner → **Restore backup** → choose the file you downloaded there. Everything is back: accounts, searches, leads, messages.
 Lost access? Change `OWNER_PASSWORD` in Railway, let it redeploy, log in with the new one.
 
 ## 6. Set up PayPal (sandbox first)
@@ -50,5 +57,5 @@ Owner → **Generate Product + Plans + Webhook** (needs `APP_BASE_URL` set). Cop
 
 ## 8. Before you launch
 - Read `/terms`, `/privacy`, `/refunds` on your live site; have a lawyer skim them.
-- Railway's daily backups on (step 2), and Owner → **Download backup** now and then (and before any migration).
+- Owner → **Download backup** once a week (and before any migration). Keep the file somewhere safe: it holds your customers' e-mail addresses.
 - Owner page: every row of the *Setup checklist* should be green, including email and space for data.

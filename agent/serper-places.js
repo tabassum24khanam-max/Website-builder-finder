@@ -13,13 +13,13 @@
 // typed address is checked against where Google's own answers for it are.
 
 const {
-  serper, withTimeout, haversineKm, normalizeForMatch, cleanUrl, isSocialOrDirectory, extractSocialHandle, handleIn, tldCountryConflict,
+  serper, withTimeout, haversineKm, normalizeForMatch, cleanUrl, isSocialOrDirectory, extractSocialHandle, facebookPage, handleIn, tldCountryConflict,
   bestPhone, pickPhone, isTollFreeNumber, normalizePhone, parseFollowers, parsePosts, verifyHandle, getCountryCode, cleanSearchName,
-  whatsappPhoneFromUrl, toNational,
+  whatsappPhoneFromUrl, toNational, extractEmail,
 } = require('./util');
 const { geocodeBest } = require('./osm');
 const { isAbout } = require('./identity');
-const { nameInHost } = require('./own-site');
+const { nameInHost, namesPlace, isMailProvider } = require('./own-site');
 const { instagramFromResults } = require('./instagram');
 const { tiktokFromResults } = require('./tiktok');
 const { localNumbers } = require('./local-numbers');
@@ -76,7 +76,7 @@ async function serperGeocode(query, gl, apiKey, log, anchor = 'cafe') {
     const lng = pts.reduce((s, p) => s + p.longitude, 0) / pts.length;
     return { lat, lng };
   } catch (e) {
-    if (log) log(`⚠️  Serper geocode failed: ${e.message}`, 'warn');
+    if (log && !meter.isOverLimit('/places')) log(`⚠️  Serper geocode failed: ${e.message}`, 'warn');
     return null;
   }
 }
@@ -163,8 +163,9 @@ async function* scanBusinesses({ category, city, neighborhood, zip, country, lat
   const apiKey = process.env.SERPER_API_KEY;
   // No key, or no credit left on any of them: the free maps still find businesses.
   const { loadKeys, healthyKeys } = require('./serper-pool');
-  const noKey = !(loadKeys().length ? healthyKeys().length : apiKey), broke = () => noKey || meter.isOverLimit('/maps');
-  if (broke()) log('🗺️ No search credit right now, so only the free maps are used', 'warn');
+  const noKey = !(loadKeys().length ? healthyKeys().length : apiKey), broke = (path = '/maps') => noKey || meter.isOverLimit(path);
+  if (meter.isFree()) log('🆓 Free search: only the free maps and what is remembered, no search credits');
+  else if (broke()) log('🗺️ No search credit right now, so only the free maps and what is remembered are used', 'warn');
   const gl = getCountryCode(country), efficient = meter.isEfficient();
   Object.assign(info, { seen: 0, withSite: 0, excluded: 0, answered: false });
   const openPlaces = require('./open-places');
@@ -260,6 +261,7 @@ async function* scanBusinesses({ category, city, neighborhood, zip, country, lat
         photoUrl: p.thumbnailUrl || null,
         instagramHint: social?.platform === 'instagram' ? { handle: social.handle, url: `https://www.instagram.com/${social.handle}/` } : null,
         tiktokHint: social?.platform === 'tiktok' ? social.handle : null,
+        facebook: facebookPage(mapsWebsite),
         cid: p.cid ? String(p.cid) : null,
         mapsUrl: p.cid
           ? `https://www.google.com/maps?cid=${p.cid}`
@@ -274,15 +276,15 @@ async function* scanBusinesses({ category, city, neighborhood, zip, country, lat
     const body = { q, location: locationLabel, gl, hl: 'en' };
     if (at) body.ll = `@${at.lat},${at.lng},${precision === 'precise' ? '14z' : '12z'}`; // a hint only
     if (page > 1) body.page = page;
-    try { const raw = await serper('/places', body, apiKey); info.answered = true; return raw.places || []; }
-    catch (e) { if (e.message !== 'cancelled') log(`⚠️  Serper error (q="${q}" p${page}): ${e.message}`, 'warn'); return null; }
+    try { const raw = await serper('/places', body, apiKey, 12000, { memoryOnly: broke('/places') }); info.answered = true; return raw.places || []; }
+    catch (e) { if (e.message !== 'cancelled' && !broke('/places')) log(`⚠️  Serper error (q="${q}" p${page}): ${e.message}`, 'warn'); return null; }
   };
 
   // ── A typed address: is it where the map thinks it is? ──
   // "Al Rawdah" once matched a village 60 km away. Google localises the words well, so
   // the middle of its answers decides. A pin needs no such check.
   let asked = 0;
-  if (!(lat && lng) && !noKey && !meter.isOverLimit()) {
+  if (!(lat && lng)) {
     const places = await textPage(queries[0], 1); asked = 1;
     if (places && places.length) {
       const mid = { lat: median(places.map(p => p.latitude)), lng: median(places.map(p => p.longitude)) };
@@ -305,24 +307,24 @@ async function* scanBusinesses({ category, city, neighborhood, zip, country, lat
   let widest = 17; while (widest > 11 && viewKm(widest, at && at.lat) < keepKm * 1.8) widest--;
   const first = precision === 'precise' ? 17 : Math.max(14, widest);
   const views = [];
-  if (at && !anywhere && !broke()) for (let zoom = first; zoom >= widest; zoom--) for (const q of arabic && zoom < 17 ? [arabic, term] : [term]) views.push({ zoom, q, page: 1 });
+  if (at && !anywhere) for (let zoom = first; zoom >= widest; zoom--) for (const q of arabic && zoom < 17 ? [arabic, term] : [term]) views.push({ zoom, q, page: 1 });
   // A few views, then what is free, then (only when still short) more views. Remembered ones
   // cost nothing, so of the second lot only the paid ones count: "find more" walks through
-  // everything already known and pays for what is new.
+  // everything already known and pays for what is new. Without credit all that is known is used.
   const few = efficient ? 2 + Math.floor(limit / 15) : 3 + Math.floor(limit / 10);
   const more = 2 + Math.floor(limit / 10) * (efficient ? 1 : 2), tight = () => thrifty || meter.isSaver();
   let viewed = 0, paid = 0, poor = 0;
   const look = async function* (enough) {
-    while (views.length && !enough() && poor < 2 && !broke()) {
-      const v = views.shift(); viewed++;
+    while (views.length && !enough() && poor < 2) {
+      const v = views.shift(), free = broke(); viewed++;
       const body = { q: v.q, hl: 'en', ll: `@${onGrid(at.lat, v.zoom)},${onGrid(at.lng, v.zoom)},${v.zoom}z` };
       if (v.page > 1) body.page = v.page;
       let places;
       try {
-        const raw = await serper('/maps', body, apiKey);
+        const raw = await serper('/maps', body, apiKey, 12000, { memoryOnly: free });
         places = raw.places || []; info.answered = true;
         if (raw._ageMs === undefined) paid++;
-      } catch (e) { if (e.message === 'cancelled') return; log(`⚠️  Point-zero scan ${v.zoom}z failed: ${e.message}`, 'warn'); poor++; continue; }
+      } catch (e) { if (e.message === 'cancelled') return; if (free) { viewed--; continue; } log(`⚠️  Point-zero scan ${v.zoom}z failed: ${e.message}`, 'warn'); poor++; continue; }
       const sites = info.withSite, known = info.excluded, { fresh, good } = collect(places, { mapsAuthoritative: true });
       if (fresh) log(`🎯 Point-zero scan ${v.zoom}z${v.page > 1 ? ' p' + v.page : ''}: +${fresh} nearby${info.withSite > sites ? `, ${info.withSite - sites} already show a website on Google Maps` : ''}${info.excluded > known ? `, ${info.excluded - known} already found before` : ''}`);
       // A full page of new places: the next page of the same view has twenty more, smaller
@@ -353,25 +355,25 @@ async function* scanBusinesses({ category, city, neighborhood, zip, country, lat
           address: b.address || null, phone: normalizePhone(b.phone), phoneElsewhere: true,
           website: site && isSocialOrDirectory(site) ? null : site,
           rating: null, reviewCount: 0, lat: b.lat ?? null, lng: b.lng ?? null,
-          photoUrl: null, instagramHint: b.instagramHint || null, tiktokHint: b.tiktokHint || null, extra: true,
+          photoUrl: null, instagramHint: b.instagramHint || null, tiktokHint: b.tiktokHint || null, facebook: b.facebook || null, email: b.email || null, extra: true, sure: !!b.sure,
           mapsUrl: b.mapsUrl || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(b.name + ' ' + (city || ''))}`,
         };
         if (usable(biz)) good.push(biz);
       }
       return byDistance(good);
     };
-    const { findBusinessesOSM } = require('./osm');
+    const { findBusinessesOSM } = require('./osm'), alone = broke(); // nothing else will be asked
     const osm = withTimeout(findBusinessesOSM({
-      category, location: areaText, country, lat: at.lat, lng: at.lng, radius_km: Math.min(Math.max(keepKm, 1), 10), limit: 30, noWebsiteOnly: false, log: () => {},
+      category, location: areaText, country, lat: at.lat, lng: at.lng, radius_km: Math.min(Math.max(keepKm, 1), 10), limit: alone ? Math.max(30, 2 * limit) : 30, noWebsiteOnly: false, log: () => {},
     }), 12000, []).catch(() => []);
-    const free = extra(await withTimeout(openPlaces.nearby({ lat: at.lat, lng: at.lng, radiusKm: keepKm, category, country, limit: Math.max(30, limit) }), 9000, []));
+    const free = extra(await withTimeout(openPlaces.nearby({ lat: at.lat, lng: at.lng, radiusKm: keepKm, category, country, alone, limit: alone ? Math.max(40, 3 * limit) : Math.max(30, limit) }), alone ? 21000 : 9000, []));
     if (free.length) { log(`🗺️ The open map added ${free.length} nearby place${free.length > 1 ? 's' : ''}`); yield free; }
     const mapped = extra(await osm);
     if (mapped.length) { log(`🗺️ OpenStreetMap added ${mapped.length} nearby place${mapped.length > 1 ? 's' : ''} Google's ranking missed`); yield mapped; }
   }
 
   poor = Math.min(poor, 1); paid = 0;
-  yield* look(() => tight() || paid >= more);
+  yield* look(() => !broke() && (tight() || paid >= more));
   if (meter.isCancelled()) return;
 
   // ── Text queries: the last resort (a kind of business the map views do not know) ──
@@ -380,7 +382,7 @@ async function* scanBusinesses({ category, city, neighborhood, zip, country, lat
     const places = await textPage(queries[q], page);
     if (places && places.length) yield collect(places).good;
   }
-  if (!info.seen && !info.answered && !meter.isCancelled()) throw new Error('no answer from Google');
+  if (!info.seen && !info.answered && !meter.isCancelled() && !meter.isFree()) throw new Error('no answer from Google');
 }
 
 // Everything at once, for scripts: the nearest `limit` businesses and some spare ones.
@@ -414,6 +416,24 @@ function phonesAbout(business, organic, areaText, cc, country) {
   }
   return out;
 }
+// Their Facebook page: the name is in its address, or in the title together with the town.
+function facebookAmong(business, results, areaText, country) {
+  const here = namesPlace({ country, near: areaText });
+  for (const r of results || []) {
+    const page = facebookPage(r.link), text = `${r.title || ''} ${r.snippet || ''}`, name = page && page.split('/').pop();
+    if (!page || isElsewhere(business, text)) continue;
+    if ((/[a-z]{3}/i.test(name) && verifyHandle(name, business.name, areaText)) || (isAbout(business.name, r.title, areaText) && here(text))) return page;
+  }
+  return null;
+}
+// An e-mail address on a page about them. At another company's domain it is the directory's own.
+function emailAbout(business, organic, areaText, country) {
+  for (const r of organic || []) {
+    const text = `${r.title || ''} ${r.snippet || ''}`, mail = extractEmail(text), host = mail && mail.split('@')[1];
+    if (mail && (isMailProvider(host) || nameInHost(host, business, { area: areaText, country })) && isAbout(business.name, text, areaText) && !isElsewhere(business, text)) return mail;
+  }
+  return null;
+}
 // Google's info box may be about a bigger namesake. Names in different scripts cannot be compared: trusted.
 function boxIsAbout(business, kg, areaText) {
   const ar = s => /[\u0621-\u064a]/.test(s), la = s => /[a-z]{3}/i.test(s), t = String(kg.title || ''), n = String(business.name || '');
@@ -438,7 +458,7 @@ async function enrichBusiness(business, location, country, log, opts = {}) {
   // Disambiguate generic names ("ON", "Drip") with the category + location so we
   // search the right business, not a random match.
   const catWord = (business.category || '').split(/[,/|]/)[0].trim();
-  const loc = [location, country].filter(Boolean).join(' ');
+  const loc = [location || String(business.address || '').split(',').slice(-2).join(' ').trim(), country].filter(Boolean).join(' ');
   const query = [cleanSearchName(business.name), catWord, loc].filter(Boolean).join(' ');
 
   let data;
@@ -498,6 +518,9 @@ async function enrichBusiness(business, location, country, log, opts = {}) {
     }
   }
 
+  business.facebook = business.facebook || (kgOurs && facebookPage(kg.website)) || facebookAmong(business, organic, areaText, country);
+  business.emailSeen = emailAbout(business, organic, areaText, country);
+
   // The number on the business's own listing stands. Other pages only decide
   // when the listing has none, or has a call-centre line.
   if (!business.phone || isTollFreeNumber(business.phone, cc) || !pickPhone([{ raw: business.phone }], cc)) {
@@ -540,6 +563,8 @@ async function secondLook(business, city, country, log) {
     else if (social?.platform === 'tiktok' && !business.tiktokHint) business.tiktokHint = social.handle;
   }
   if (!business.instagramHint) business.instagramHint = instagramFromResults(socialsAmong(business, organic), business.name, city, country);
+  business.facebook = business.facebook || (kgOurs && facebookPage(kg.website)) || facebookAmong(business, organic, areaText, country);
+  business.emailSeen = business.emailSeen || emailAbout(business, organic, areaText, country);
   if (!business.tiktokHint) business.tiktokHint = (tiktokFromResults(socialsAmong(business, organic), business.name, null, areaText) || {}).handle || null;
 
   if (!business.website && kg.website && !isSocialOrDirectory(kg.website) && !tldCountryConflict(kg.website, cc)) {
@@ -557,4 +582,4 @@ async function secondLook(business, city, country, log) {
   return business;
 }
 
-module.exports = { scanBusinesses, findBusinessesSerper, enrichBusiness, secondLook, socialsAmong, aboutKey, phonesAbout, boxIsAbout, isChain, isAreaEcho };
+module.exports = { scanBusinesses, findBusinessesSerper, enrichBusiness, secondLook, socialsAmong, facebookAmong, emailAbout, aboutKey, phonesAbout, boxIsAbout, isChain, isAreaEcho };

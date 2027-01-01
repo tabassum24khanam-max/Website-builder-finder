@@ -160,7 +160,7 @@ async function serper(path, body, apiKey, timeoutMs = 12000, opts = {}) {
   const configured = loadKeys().length > 0, overLimit = meter.isOverLimit(path);
   const keysToTry = overLimit ? [] : configured ? healthyKeys() : (apiKey ? [apiKey] : []);
 
-  let lastErr = keysToTry.length ? null : new Error(overLimit ? 'monthly safety limit reached' : configured ? 'all Serper keys are out of credit' : 'no serper key');
+  let lastErr = keysToTry.length ? null : new Error(overLimit ? 'nothing may be spent on this search' : configured ? 'all Serper keys are out of credit' : 'no serper key');
   for (const key of keysToTry) {
     try {
       const out = await serperRaw(path, body, key, timeoutMs, ctx ? ctx.ac.signal : null);
@@ -279,6 +279,20 @@ function extractSocialHandle(url) {
   const tm = url.match(/tiktok\.com\/@([A-Za-z0-9._]{2,30})/i);
   if (tm && !TT_RESERVED_HOSTS.has(tm[1].toLowerCase())) return { platform: 'tiktok', handle: tm[1] };
   return null;
+}
+
+// Their page on Facebook, however the link is written: "https://m.facebook.com/salon.rosa/?ref=page"
+// → https://www.facebook.com/salon.rosa. Null for a post, a group, a share button …
+const NOT_A_PAGE = new Set(('sharer sharer.php share share.php groups events watch login login.php hashtag dialog plugins help policies policy.php marketplace photo photo.php photos story.php ' +
+  'permalink.php tr media reel reels search privacy legal about home.php l.php ads business gaming settings stories notes videos profile.php pages people').split(' '));
+function facebookPage(url) {
+  let u; try { u = new URL(cleanUrl(url)); } catch (_) { return null; }
+  if (!/(?:^|\.)(?:facebook\.com|fb\.com|fb\.me)$/i.test(u.hostname)) return null;
+  const parts = u.pathname.split('/').filter(Boolean), first = String(parts[0] || '').toLowerCase();
+  const id = first === 'profile.php' ? u.searchParams.get('id')
+    : ['pages', 'people', 'p'].includes(first) ? (parts.slice(1).join('/').match(/(\d{6,20})$/) || [])[1]
+      : first === 'pg' ? parts[1] : (String(parts[0] || '').match(/-(\d{8,20})$/) || [null, parts[0]])[1]; // "Salon-Rosa-104857600000"
+  return id && /^[A-Za-z0-9.]{3,80}$/.test(id) && !NOT_A_PAGE.has(id.toLowerCase()) ? `https://www.facebook.com/${id}` : null;
 }
 
 // Which account is a search result about? Its link says it, or for a reel or a post the title,
@@ -490,12 +504,22 @@ function normalizePhone(p) {
 // ── Email extraction ─────────────────────────────────────────────────────────
 
 const EMAIL_RE = /\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,10}\b/g;
-const BAD_EMAIL = /(example\.|yourdomain|@test\.|@domain\.|sentry\.io|wixpress|squarespace\.com|wordpress\.com|shopify\.com|schema\.org|w3\.org|\.png|\.jpg|\.jpeg|\.svg|\.gif|@2x|@3x)/i;
+const BAD_EMAIL = /(example\.|yourdomain|@test\.|@domain\.|sentry\.io|wixpress|squarespace\.com|wordpress\.com|shopify\.com|schema\.org|w3\.org|\.png|\.jpg|\.jpeg|\.svg|\.gif|@2x|@3x|[@.]facebook\.com|@(?:support|info)\.com|^(?:no-?reply|do-?not-?reply|devnull)@)/i;
+// One of the big mail providers misspelt ("gamil.com", "hotmai.com", "gmail.con"): nothing arrives there.
+const oneOff = (a, b) => {
+  let i = 0; while (i < a.length && a[i] === b[i]) i++;
+  const x = a.slice(i), y = b.slice(i);
+  return i > 0 && a !== b && (x.slice(1) === y.slice(1) || x.slice(1) === y || x === y.slice(1) || (x[0] === y[1] && x[1] === y[0] && x.slice(2) === y.slice(2)));
+};
+function isMisspelt(host) {
+  const [at, ...rest] = String(host).toLowerCase().split('.'), end = rest.join('.'), com = /^(?:com|con|co|cm|om|comm)$/.test(end);
+  return (com && ['gmail', 'hotmail', 'yahoo', 'outlook', 'icloud'].some(p => oneOff(at, p))) || (at === 'gmail' && end !== 'com') || (/^(?:hotmail|yahoo|outlook|icloud)$/.test(at) && com && end !== 'com');
+}
 
 function extractEmail(text) {
   if (!text) return null;
   for (const e of (text.match(EMAIL_RE) || [])) {
-    if (!BAD_EMAIL.test(e)) return e.toLowerCase();
+    if (!BAD_EMAIL.test(e) && !isMisspelt(e.split('@')[1])) return e.toLowerCase();
   }
   return null;
 }
@@ -597,8 +621,8 @@ function getCountryCode(country) {
 
 module.exports = {
   UA, withTimeout, delay, haversineKm, httpGet, serper,
-  normalizeForMatch, cleanUrl, isSocialOrDirectory, extractSocialHandle, handleIn, tldCountryConflict,
-  extractPhones, isStrongPhone, bestPhone, pickPhone, normalizePhone, extractEmail, cleanSearchName,
+  normalizeForMatch, cleanUrl, isSocialOrDirectory, extractSocialHandle, facebookPage, handleIn, tldCountryConflict,
+  extractPhones, isStrongPhone, bestPhone, pickPhone, normalizePhone, extractEmail, isMisspelt, cleanSearchName,
   isValidPhone, isTollFreeNumber, toNational, DIAL,
   parseCount, parseFollowers, parsePosts,
   isInfluencerHandle, verifyHandle, getCountryCode, knownCountryCode, trackCost, whatsappPhoneFromUrl, arabicNameTokens,

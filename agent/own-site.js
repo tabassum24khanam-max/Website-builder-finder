@@ -16,11 +16,22 @@
 // POSSIBLE site, shown as a ⚠️ flag on the lead — never a reason to drop it.
 
 const dns = require('dns');
-const { httpGet, withTimeout, isSocialOrDirectory, toNational, tldCountryConflict, knownCountryCode, DIAL } = require('./util');
+const { httpGet, withTimeout, isMisspelt, isSocialOrDirectory, toNational, tldCountryConflict, knownCountryCode, DIAL } = require('./util');
 const { isAbout, nameWords, mainName, isTitled, soundsLike, plain } = require('./identity');
 const { categoryInfo, isArabicMarket } = require('./categories');
 
-const FREE_MAIL = /(^|\.)(gmail|googlemail|hotmail|outlook|live|msn|yahoo|ymail|rocketmail|icloud|me|mac|aol|proton|protonmail|pm|yandex|gmx|mail|inbox|zoho|zohomail|qq|163|126|tutanota|fastmail|hey)\.[a-z.]{2,8}$/i;
+// An address at a mail provider says nothing about a website. Nor does one at an internet
+// company ("austin.rr.com", "uol.com.br"), unless that is their name: info@terra.sa of "Terra".
+const setOf = s => new Set(s.split(' '));
+const WEBMAIL = setOf('gmail googlemail hotmail outlook live msn windowslive yahoo ymail rocketmail icloud me mac aol proton protonmail pm yandex gmx mail email inbox zoho zohomail ' +
+  'qq 163 126 tutanota fastmail hey rediffmail atomicmail hanmail foxmail kpnmail webmail');
+const INTERNET_COMPANIES = setOf('usa post web free orange wanadoo sfr laposte libero virgilio tiscali pec t-online terra uol bol ig telefonica bigpond optusnet ozemail iinet tpg xtra comcast verizon att sbcglobal bellsouth cox ' +
+  'charter earthlink optonline rcn rr juno frontier windstream centurylink rogers shaw telus sympatico bell videotron prodigy btinternet btconnect virginmedia talktalk ntlworld blueyonder sky emirates eim batelco qualitynet ' +
+  'omantel singnet starhub pacific vsnl telkomsa mweb ttnet superonline mynet naver daum sina sohu hinet netvigator pldtdsl seznam wp o2 onet interia ukr rambler bk list abv ziggo telenet skynet bluewin telia ovi alice globo bellnet');
+const isMailProvider = (host, named) => { const at = host.replace(/\.(?:(?:com|co|net)\.)?[a-z]{2,4}$/, '').split('.').pop(); return WEBMAIL.has(at) || (!named && (INTERNET_COMPANIES.has(at) || isMisspelt(host))); };
+// A café with such an address belongs to a hotel group, a university or a ministry.
+const BIG_HOUSE = /(?:^|\.)(?:(?:hilton|hyatt|accor|ihg|marriott|sofitel|novotel|lemeridien|ritzcarlton|sheraton|westin|movenpick|rotana|radisson[a-z]*|shangri-la|nh-hotels|fourseasons|fairmont|swissotel|raffles|jumeirah|rixos|kempinski|anantara|millenniumhotels|wyndham|bestwestern|dusit|mohg|the-ascott)\.com|(?:gov|mil|gob|gouv)(?:\.[a-z]{2})?|edu|ac\.[a-z]{2})$/;
+const isBigHouse = email => BIG_HOUSE.test(String(email || '').split('@')[1] || '');
 const PARKED = /domain (is )?for sale|\.[a-z]{2,8} is for sale|premium domain|buy this domain|this domain (name )?(may be|is) for sale|parked (free|domain)|sedoparking|godaddy\.com\/domainsearch|dan\.com|afternic|hugedomains|domain has expired|account (has been )?suspended|coming soon|under construction|default web site page|index of \/|it works!|location\.href\s*=\s*["']\/lander|domain (name )?is (available|registered)|welcome to nginx|website is (not available|no longer)/i;
 
 const hostCore = (h) => String(h || '').toLowerCase().replace(/^www\./, '').replace(/\.[a-z.]+$/, '').replace(/[^a-z0-9]/g, '');
@@ -283,6 +294,32 @@ async function listedSite(url, biz, where, load = loadPage) {
   return text.length < 400 || (text.match(script) || []).length < 40 ? 'maybe' : 'no';
 }
 
+// ── The website behind their e-mail address ──────────────────────────────────
+// "info@joekoenjewelers.com" → joekoenjewelers.com. Null for a mail provider's.
+function mailHost(email, biz, where) {
+  const h = safeHost(String(email || '').split('@')[1]);
+  return h && !isMailProvider(h, nameInHost(h, biz, where)) && !isSocialOrDirectory(h) ? h : null;
+}
+// Can a letter to it arrive at all? Not when nobody has that address any more.
+async function mailArrives(host) {
+  const boxes = await askDns(() => resolver.resolveMx(host).then(l => l.length > 0, e => (/ENOTFOUND|ENODATA/.test(e.code || '') ? false : null)));
+  return boxes !== false || (await hostExists(host)) !== false;
+}
+// Mostly their own, when the address or the page has their name. It can also be the company
+// they belong to, or a page that is not ready yet: then it is only a hint.
+async function mailSite(host, biz, where, load = loadPage) {
+  for (const url of [`https://${host}/`, `http://${host}/`]) {
+    const page = await load(url), shut = !!page && SHIELD.has(page.status);
+    if (!page || (page.status >= 400 && !shut)) continue;
+    if (isSocialOrDirectory(page.url)) break;
+    if (PARKED.test(page.html.slice(0, 20000))) return { confirmed: null, possible: /coming soon|under construction/i.test(page.html) ? url : null };
+    const { latin, arabic } = nameWords(mainName(biz.name, where.area), where.area), { head, text } = readPage(page.html);
+    const theirs = (latin.length || arabic.length) && (!!nameInHost(host, biz, where) || (arabic.length > 0 && soundsLike(arabic, host)) || (!shut && isAbout(biz.name, `${head} ${text}`, where.area)));
+    return theirs || (!shut && (await checkPage(page, biz, where, load)).is === 'yes') ? { confirmed: url, possible: null } : { confirmed: null, possible: url };
+  }
+  return { confirmed: null, possible: null };
+}
+
 // The whole name as it would be written in an address, kind of business and town included:
 // "thebarberhouse", "thesalondubai", "myhobokenhair".
 const labelsOf = host => String(host || '').toLowerCase().replace(/^www\./, '').split('.').slice(0, -1).map(l => l.replace(/[^a-z0-9]/g, ''));
@@ -333,13 +370,13 @@ async function siteAmong(them, results, where, log = () => {}, { load = loadPage
   const add = (host, points, by = null, titled = false) => {
     host = safeHost(host); if (!host) return;
     host = host.replace(/^www\./, '');
-    if (FREE_MAIL.test(host) || isSocialOrDirectory(host) || tldCountryConflict(`https://${host}/`, cc)) return;
+    if (isSocialOrDirectory(host) || tldCountryConflict(`https://${host}/`, cc)) return;
     const old = found.get(host) || { points: 0, by: null, titled: false };
     found.set(host, { points: Math.max(points, old.points), by: by || old.by, titled: titled || old.titled });
   };
   for (const r of results || []) {
     const text = `${r.title || ''} ${r.snippet || ''}`, about = isOurs(text, r.title);
-    if (about) for (const m of text.matchAll(EMAIL_G)) { const named = nameInHost(m[1], biz, where); add(m[1], named ? 3 : 1, named && !nameless ? 'email' : null); }
+    if (about) for (const m of text.matchAll(EMAIL_G)) { const named = nameInHost(m[1], biz, where); if (!isMailProvider(m[1].toLowerCase(), named)) add(m[1], named ? 3 : 1, named && !nameless ? 'email' : null); }
     let u; try { u = new URL(r.link); } catch (_) { continue; }
     const named = nameInHost(u.hostname, biz, where), depth = u.pathname.split('/').filter(Boolean).length;
     const titled = depth <= 1 && phrase.length >= 8 && isTitled(name, r.title, where.area); // "ياس للعطور | Shop": the whole name, worth a flag at least
@@ -398,4 +435,4 @@ async function checkPage(page, biz, where, load = loadPage) {
   return { is, url, blank };
 }
 
-module.exports = { queue, visibleText, guessSite, listedSite, siteAmong, namesPlace, nameInHost, guessHosts, handleHosts, hostExists, whoseSite, checkPage, loadPage };
+module.exports = { queue, visibleText, guessSite, listedSite, isMailProvider, isBigHouse, mailHost, mailArrives, mailSite, siteAmong, namesPlace, nameInHost, guessHosts, handleHosts, hostExists, whoseSite, checkPage, loadPage };

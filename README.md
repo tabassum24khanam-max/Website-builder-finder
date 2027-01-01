@@ -12,6 +12,7 @@ businesses in **that locality only** — each with:
 
 - 📞 **Phone number** (validated for the country, never invented)
 - 📸 **Instagram** and 🎵 **TikTok** handles (strictly verified to belong to that business)
+- ✉️ **E-mail** and 📘 **Facebook page**, when there is one
 - 🌐 **Website or not** — businesses *without* one are your leads
 - 📍 Exact location, rating, review count, and a one-click **Open on Google**
 
@@ -84,6 +85,8 @@ agent/             The search machine:
   index.js           orchestrator (discovery → per-business pipeline)
   places-api.js      Google Places discovery (exact phone/website)
   serper-places.js   Serper discovery + enrichment + backfill
+  open-places.js     free business map (Overture): more businesses, their
+                     websites, e-mails and Facebook pages, no key needed
   osm.js             OpenStreetMap discovery (keyless fallback)
   free-search.js     free DuckDuckGo/Bing engine (keyless fallback)
   ai-enrich.js       AI deep-search agent (searches + reads pages like a human)

@@ -2,7 +2,7 @@
 // One API call returns name, phone, address, website, coords, photo — no scraping
 
 const https = require('https');
-const { haversineKm, isSocialOrDirectory, extractSocialHandle, whatsappPhoneFromUrl } = require('./util');
+const { haversineKm, isSocialOrDirectory, extractSocialHandle, facebookPage, whatsappPhoneFromUrl } = require('./util');
 
 const PLACES_BASE = 'https://places.googleapis.com/v1';
 
@@ -150,6 +150,7 @@ async function findBusinessesPlaces({ category, location, city, neighborhood, zi
       photoUrl: null,
       instagramHint: social?.platform === 'instagram' ? { handle: social.handle, url: `https://www.instagram.com/${social.handle}/` } : null,
       tiktokHint: social?.platform === 'tiktok' ? social.handle : null,
+      facebook: facebookPage(placeWebsite),
       fromPlaces: true, // tells the pipeline the phone/website are already authoritative
       mapsUrl: place.id
         ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(name)}&query_place_id=${place.id}`

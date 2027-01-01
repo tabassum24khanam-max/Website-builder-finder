@@ -357,11 +357,12 @@ function labelCategory(label) {
 // one that is also listed as a barber stays, and so does one whose name says it.
 // Someone who typed "hair salon" may mean either, so nothing is dropped for them.
 const FOR_MEN = /barber|\bgents?\b|gentlem[ae]n|\bm[ae]n'?s?\b|حلاق|رجال/i;
-const FOR_WOMEN = /beaut|nail|\bspa\b|\blash|\bbrow|make-?up|\bwax|ladies|\bwom[ae]n|تجميل|نسائ|سيدات|أظافر|اظافر/i;
+const ONLY_WOMEN = /\bladies\b|\bwom[ae]n|نسائ|سيدات|مشغل/i; // the free map calls every salon "Barber": such a name says more
+const FOR_WOMEN = /beaut|nail|\bspa\b|\blash|\bbrow|make-?up|\bwax|ladies|\bwom[ae]n|تجميل|الجمال|نسائ|سيدات|أظافر|اظافر|مشغل|كوافير/i;
 // `apart`: a market where men and women have salons of their own. Elsewhere one salon often does both.
 function isOtherSalon(searchedCategory, labels, name, apart = true) {
   const key = resolveCategoryKey(searchedCategory);
-  if (key === 'Barbershops' && /barber/i.test(searchedCategory)) return FOR_WOMEN.test(labels) && !FOR_MEN.test(`${labels} ${name}`);
+  if (key === 'Barbershops' && /barber/i.test(searchedCategory)) return (ONLY_WOMEN.test(name) && !FOR_MEN.test(name)) || (FOR_WOMEN.test(`${labels} ${name}`) && !FOR_MEN.test(`${labels} ${name}`));
   if (key === 'Salons') return /barber/i.test(labels) && !FOR_WOMEN.test(`${labels} ${name}`) && (apart || (/barber/i.test(labels.split(',')[0]) && !/\bsalon\b/i.test(name)));
   return false;
 }

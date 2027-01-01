@@ -69,12 +69,12 @@ function waitForStop(shouldStop, intervalMs = 200) {
 // what it cost when it ends, however it ends.
 async function runSearch(searchConfig, broadcast) {
   const meter = require('./meter');
-  const mode = searchConfig.mode === 'efficient' ? 'efficient' : 'thorough';
+  const free = searchConfig.mode === 'free', mode = free || searchConfig.mode === 'efficient' ? 'efficient' : 'thorough'; // free: the owner's third style, 0 credits
   const wanted = searchConfig.limit_count || 20, ceiling = mode === 'efficient' ? 8 + 2.5 * wanted : 12 + 5 * wanted; // about twice a normal search
-  const ctx = meter.createContext({ ceiling, searchId: searchConfig.id, mode, fresh: !!searchConfig.fresh, saver: !!searchConfig.saver,
+  const ctx = meter.createContext({ ceiling, searchId: searchConfig.id, mode, free, fresh: !!searchConfig.fresh, saver: !!searchConfig.saver,
     onSpend: usd => { if (searchConfig.user_id) q.addSearchCost.run({ user_id: searchConfig.user_id, usd }); }, // counted at once, so two searches side by side see each other
     spent: () => (q.getSearchCost.get(searchConfig.user_id) || {}).usd || 0, stop: searchConfig.stopAt, most: searchConfig.mostAt,
-    onChange: (cost) => broadcast({ type: 'search_cost', searchId: searchConfig.id, cost }) });
+    onChange: (cost) => broadcast({ type: 'search_cost', searchId: searchConfig.id, mode: searchConfig.mode, cost }) });
   try {
     await meter.runWith(ctx, () => runSearchInner(searchConfig, broadcast, ctx));
     return { aiFailed: !!ctx.aiTried && !ctx.aiAnswered };
@@ -86,7 +86,7 @@ async function runSearch(searchConfig, broadcast) {
 
 async function runSearchInner(searchConfig, broadcast, ctx) {
   const { id: searchId, user_id: userId, category, location, country, radius_km, limit_count, lat, lng, no_website_only, neighborhood, zip, city, aiMode, excludeNames } = searchConfig;
-  const cityLabel = city || location; // display/enrichment city
+  const place = city || location, cityLabel = /^-?[\d.]+\s*,\s*-?[\d.]+$/.test(place) ? '' : place; // for the look-ups: a pin without a name is no city
   const targetCount = limit_count || 20;
   const isResearch = Array.isArray(excludeNames) && excludeNames.length > 0;
 
@@ -125,9 +125,12 @@ async function runSearchInner(searchConfig, broadcast, ctx) {
   // A business with a phone number or a social page on its listing nearly always becomes a
   // lead. One without costs the same look-up and rarely does, so those wait till the end.
   const reachable = b => !!(b.phone || b.spare || b.instagramHint || b.tiktokHint || b.website);
-  const chance = b => (b.out ? 0 : reachable(b) ? (b.checked ? 0.85 : 0.65) : 0.3);
-  // On Google first, then from the free maps; in each group those already looked up for another search first (free).
-  const rank = b => (reachable(b) ? 0 : 4) + (b.extra ? 2 : 0) + (b.known ? 0 : 1);
+  const chance = b => (b.out ? 0 : reachable(b) || b.email || b.facebook ? (b.checked ? 0.85 : 0.65) : 0.3);
+  // On Google first, then from the free maps (first those the map is sure of and that have a number of
+  // their own, no call centre); in each group those already looked up for another search first (free).
+  // One that may have a website comes later.
+  const rank = b => (reachable(b) ? 0 : b.email || b.facebook ? 20 : 30) + (b.possibleWebsite ? 5 : 0) + (b.known ? 0 : 1)
+    + (b.extra ? (b.sure ? 2 : 4) + (!b.phone ? 6 : isTollFreeNumber(b.phone, getCountryCode(country)) ? 3 : 0) : 0);
   const expected = list => [...list].reduce((n, b) => n + chance(b), 0);
   const sort = () => pool.sort((a, b) => rank(a) - rank(b) || (a.dist ?? 1e9) - (b.dist ?? 1e9));
 
@@ -147,10 +150,11 @@ async function runSearchInner(searchConfig, broadcast, ctx) {
         if (r && (r.chain || (r.website && no_website_only))) {
           biz.out = true; ctx.meter.skippedFree++; ctx.touch();
           if (pool.includes(biz)) pool.splice(pool.indexOf(biz), 1);
-          forget(biz, r.chain ? 'part of a chain' : `already has a website (${r.website})`, !r.chain);
+          forget(biz, r.chain ? 'part of a chain or a bigger organisation' : `already has a website (${r.website})`, !r.chain);
         } else if (r) {
           if (r.website) biz.website = r.website;
           biz.possibleWebsite = r.possible; biz.spare = r.phone; biz.triedHandle = r.handle; biz.latin = r.latin;
+          biz.email = r.email; biz.facebook = r.facebook;
           if (r.instagram && !biz.instagramHint) biz.instagramHint = { handle: r.instagram, url: `https://www.instagram.com/${r.instagram}/` };
           if (r.tiktok && !biz.tiktokHint) biz.tiktokHint = r.tiktok;
           sort();
@@ -228,7 +232,7 @@ async function runSearchInner(searchConfig, broadcast, ctx) {
       if (lead.skip) { forget(biz, lead.reason, /already has a website/.test(lead.reason || '')); return; }
       rememberBusiness(userId, category, cityLabel, biz, false);
 
-      for (const k of ['website', 'possibleWebsite', 'photoUrl', 'mapsUrl', 'instagramUrl', 'tiktokUrl']) lead[k] = cleanUrl(lead[k]);
+      for (const k of ['website', 'possibleWebsite', 'photoUrl', 'mapsUrl', 'instagramUrl', 'tiktokUrl', 'facebookUrl']) lead[k] = cleanUrl(lead[k]);
       const leadId = uuid();
       q.insertLead.run(toRow(leadId, searchId, cityLabel, category, lead));
       leadsFound++;
@@ -307,7 +311,7 @@ async function* findCandidates({ category, city, neighborhood, zip, country, lat
   // 1. Google Places API (PRIMARY when a key is set) — returns the authoritative
   //    phone + website straight from Google Maps (the data you see in the app).
   //    It returns the nearest/top-ranked N, so the already known ones are asked for on top.
-  if (process.env.GOOGLE_PLACES_API_KEY) {
+  if (process.env.GOOGLE_PLACES_API_KEY && !require('./meter').isFree()) {
     try {
       const b = dropExcluded(await findBusinessesPlaces({ category, city, neighborhood, zip, country, lat: lat || null, lng: lng || null, radius_km: radius_km || 5, limit: Math.min(want + excludeSet.size, 150), log }));
       info.answered = true;
@@ -375,7 +379,7 @@ async function processBusiness(biz, { location, neighborhood, country, no_websit
     putBusinessCache(biz.name, location, country, {
       website: biz.website || null, phone: biz.phone || null,
       ig: ig.handle ? { handle: ig.handle, url: ig.url, followers: ig.followers, bio: ig.bio } : null,
-      tiktok: tiktok.handle || null, possibleWebsite, email: ig.emailFromBio || null, v: 3,
+      tiktok: tiktok.handle || null, facebook: biz.facebook || null, possibleWebsite, email: ig.emailFromBio || biz.emailSeen || null, v: 3,
     });
   };
 
@@ -405,6 +409,7 @@ async function processBusiness(biz, { location, neighborhood, country, no_websit
       if (c.phone && !biz.phone) biz.phone = c.phone;
       if (c.ig && c.ig.handle) biz.instagramHint = c.ig;
       if (c.tiktok) biz.tiktokHint = c.tiktok;
+      biz.facebook = biz.facebook || c.facebook;
       possibleWebsite = c.possibleWebsite || possibleWebsite;
       cachedEmail = c.email || null;
       cacheAgeMs = c._ageMs || 0;
@@ -529,9 +534,9 @@ async function processBusiness(biz, { location, neighborhood, country, no_websit
   log(hasWebsite ? `🌐 Has a website: ${biz.website}` : '🚫 No website found');
   if (no_website_only && hasWebsite) return hasSite();
 
-  // 5 — email straight from the IG bio (free); 6 — must be reachable somehow.
-  const email = ig.emailFromBio || cachedEmail || null;
-  if (!(phone || email || ig.handle || tiktok.handle || biz.website)) {
+  // 5 — email: from the IG bio, a page about them, or the free map; 6 — must be reachable somehow.
+  const email = ig.emailFromBio || biz.emailSeen || cachedEmail || biz.email || null, facebook = biz.facebook || null;
+  if (!(phone || email || ig.handle || tiktok.handle || facebook || biz.website)) {
     return { skip: true, transient: !!biz.notLooked, reason: 'no contact info found' };
   }
 
@@ -559,18 +564,23 @@ async function processBusiness(biz, { location, neighborhood, country, no_websit
 
   // 7 — simple, free score: no website + reachable = hottest lead.
   // A number read off some other page may belong to another business.
-  const phoneSource = !phone ? null : biz.phoneOnGoogle || (listed && last9(phone) === listed) ? 'listing' : 'web';
+  const phoneSource = !phone ? null : biz.phoneOnGoogle || (listed && last9(phone) === listed) ? 'listing' : biz.extra && biz.notLooked ? 'map' : 'web';
   const area = [location, country, biz.address].filter(Boolean).join(' ');
   const callCentre = !!phone && isTollFreeNumber(phone, cc); // a 9200 line: a bigger company, and WhatsApp cannot reach it
   const nameless = !aiWhy && !hasWebsite && isNameless(biz.name, area);
-  const aiScore = hasWebsite ? 4 : callCentre || nameless ? 5 : (phone ? (phoneSource === 'listing' ? 9 : 6) : (ig.handle || tiktok.handle ? 7 : 6));
-  const marketingScore = (ig.handle ? (ig.followers && ig.followers > 5000 ? 6 : 4) : 0) + (tiktok.handle ? 3 : 0) || 2;
+  const unseen = biz.extra && biz.notLooked; // from a free map, and nobody looked at Google
+  const aiScore = hasWebsite ? 4 : callCentre || nameless ? 5
+    : phone ? (phoneSource === 'listing' ? 9 : unseen && biz.sure ? 7 : 6)
+      : ig.handle || tiktok.handle ? (unseen ? 6 : 7) : 5;
+  const marketingScore = Math.min(10, (ig.handle ? (ig.followers && ig.followers > 5000 ? 6 : 4) : 0) + (tiktok.handle ? 3 : 0) + (facebook ? 2 : 0)) || 2;
   const bits = [aiWhy || (hasWebsite ? 'Already has a website' : nameless ? 'No website found, but the name is too general to be sure. Look at Google first'
-    : biz.notLooked ? 'No website on its map listing. Look at Google first to be sure' : 'No website — prime candidate to build one')];
+    : unseen && !biz.sure ? 'No website on its map listing. Look at Google first, it may have closed'
+      : biz.notLooked ? 'No website on its map listing. Look at Google first to be sure' : 'No website — prime candidate to build one')];
   if (callCentre) bits.push('it uses a call-centre number, so it may be a bigger company');
-  if (phone) bits.push(phoneSource === 'listing' ? 'phone number is on its Google listing' : 'phone number came from another page, so check it first');
+  if (phone) bits.push(phoneSource === 'listing' ? 'phone number is on its Google listing' : phoneSource === 'map' ? 'phone number is on its map listing' : 'phone number came from another page, so check it first');
   if (ig.handle) bits.push(`on Instagram${ig.followers ? ` (${ig.followers.toLocaleString()} followers)` : ''}`);
   if (tiktok.handle) bits.push('on TikTok');
+  if (facebook) bits.push('on Facebook');
 
   return {
     name: biz.name, category: biz.category, address: biz.address, phone,
@@ -580,7 +590,7 @@ async function processBusiness(biz, { location, neighborhood, country, no_websit
     instagramHandle: ig.handle, instagramFollowers: ig.followers, instagramPosts: ig.posts,
     instagramPostsPerMonth: ig.postsPerMonth, instagramLastPost: ig.lastPost,
     instagramBio: ig.bio, instagramUrl: ig.url,
-    tiktokHandle: tiktok.handle, tiktokUrl: tiktok.url,
+    tiktokHandle: tiktok.handle, tiktokUrl: tiktok.url, facebookUrl: facebook,
     linkedinCompanyUrl: null, ownerName: null, ownerLinkedinUrl: null,
     email, ownerPhone: null,
     aiScore, marketingScore, aiReasoning: bits.join('; '), outreachMessage: null,
@@ -599,7 +609,7 @@ function toRow(id, searchId, city, category, lead) {
     instagram_posts: lead.instagramPosts || null, instagram_posts_per_month: lead.instagramPostsPerMonth || null,
     instagram_last_post: lead.instagramLastPost || null, instagram_bio: lead.instagramBio || null,
     instagram_url: lead.instagramUrl || null,
-    tiktok_handle: lead.tiktokHandle || null, tiktok_url: lead.tiktokUrl || null,
+    tiktok_handle: lead.tiktokHandle || null, tiktok_url: lead.tiktokUrl || null, facebook_url: lead.facebookUrl || null,
     linkedin_company_url: lead.linkedinCompanyUrl || null,
     linkedin_owner_name: lead.ownerName || null, linkedin_owner_url: lead.ownerLinkedinUrl || null,
     email: lead.email || null, owner_email: null, owner_phone: lead.ownerPhone || null,

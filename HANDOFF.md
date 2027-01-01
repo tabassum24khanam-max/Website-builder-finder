@@ -83,9 +83,12 @@ get a real account silently in the background), Starter ($9/mo), and Pro
 
 ---
 
-> **Update, Dec 2026 (launch-readiness pass).** The Railway project/URL above
-> was found deleted (404). Use **DEPLOY.md** to stand up a fresh one. Added in
-> this pass: owner bootstrap from env vars, password reset by email, rate
+> **Update, 1 January 2027.** Railway's trial ended, so the live address answers
+> 404 until the service runs again. The app is made to fit Railway's **Free** plan
+> ($0): see DEPLOY.md. The code is complete on GitHub, the data is on the volume.
+> What is new: "Free plan, restore, and the Free style" at the end of this file.
+
+> **Update, Dec 2026 (launch-readiness pass).** Added in this pass: owner bootstrap from env vars, password reset by email, rate
 > limiting, subscription lifecycle fixes (cancel keeps access to period end;
 > renewal webhook now matches `billing_agreement_id`; missed webhooks self-heal),
 > refund/chargeback handling, Terms/Privacy/Refund pages, and a real Owner
@@ -151,7 +154,14 @@ again after touching `db/index.js`, check that ordering first.
 **"Download backup"** button. It uses SQLite's own consistent-snapshot API
 (safe to use while the app is live and being used), not a raw file copy. Use
 it before any risky migration, and definitely before switching Railway
-projects/accounts.
+projects/accounts. Railway's own volume backups may not exist on the cheap plans,
+so a download once a week is the copy that counts.
+
+**Restore:** **"Restore backup"** next to it puts such a file back, also into an
+empty app on another Railway account. Nothing has to be restarted. The file is
+checked first, then everything is replaced in one go or not at all, and what was in
+the app before stays for a week ("Undo"). Logins, reset links and the Claude
+connection are never taken from a backup. See the comments in `lib/restore.js`.
 
 ---
 
@@ -182,7 +192,9 @@ agent/                    The actual lead-finding machine
   serper-places.js        Serper.dev: the map views (discovery) and the look-ups
                            of single businesses
   open-places.js          Free business map (Overture). open-places-reader.js is
-                           the program of its own that reads it
+                           the program of its own that reads it, map-square.js
+                           unpacks one square of it. Squares it has read wait in
+                           the folder for temporary files (150 MB at most)
   free-check.js           What can be learned about a business without paying
   own-site.js             Finds a business's own website and reads the page
                            before it counts, free
@@ -203,11 +215,12 @@ agent/                    The actual lead-finding machine
                            Plans, Webhooks) — sandbox by default, PAYPAL_MODE=
                            live switches to real money
   util.js                 Phone validation, timeouts, shared helpers
-public/index.html          THE ENTIRE FRONTEND — one file (~4700 lines):
+public/index.html          THE ENTIRE FRONTEND — one file (~6,300 lines):
                            landing page, login/signup screens, the main app
                            (New Search / All Leads / History / Analytics /
                            Owner), pricing modal, all CSS and JS. No build
                            step, no framework — it's just HTML/CSS/JS.
+lib/restore.js             Puts a downloaded backup back, all or nothing
 scripts/paypal-setup.js    CLI version of the one-click PayPal setup now also
                            available as a button in the Owner Dashboard
 astoria-test.js, batch-test.js, loctest.js, test-locality.js
@@ -321,7 +334,7 @@ comments; keep it in sync if you add a new one.
 | `FREE_SEARCHES_PER_DAY`, `FREE_SEARCHES_PER_IP`, `MAX_RUNNING_SEARCHES` | Optional | Defaults 50, 10 and 12. Free searches a day for all free accounts together and per visitor's network, and searches running at one moment. |
 | `FREE_CREDITS_PER_DAY` | Optional | Default 300. Search credits all free visitors together may use in a day. After that their searches use quick checks only (no paid look-ups). |
 | `OPEN_PLACES` | Optional | `off` switches the free business map (Overture) off. |
-| `MEMORY_MAX_MB` | Optional | Default 200. How big the shared memory of search answers may get before the oldest are dropped. |
+| `MEMORY_MAX_MB` | Optional | How big the shared memory of search answers may get before the oldest are dropped. Default: a quarter of the disk, 200 at most. |
 | `PAYPAL_CLIENT_ID`, `PAYPAL_CLIENT_SECRET` | Required for billing | See section 6. |
 | `PAYPAL_MODE` | Optional | `live` for real money; anything else (or unset) = sandbox. Defaults safe (sandbox). |
 | `PAYPAL_PLAN_ID_STARTER`, `PAYPAL_PLAN_ID_PRO`, `PAYPAL_WEBHOOK_ID` | Required for billing | Generated via the Owner Dashboard button or `scripts/paypal-setup.js`. Must belong to the SAME PayPal app as the Client ID/Secret above (sandbox IDs won't work with live credentials or vice versa). |
@@ -405,9 +418,9 @@ Roughly in priority order:
 6. **When ready to accept real payments:** follow the "PayPal: sandbox vs.
    live" steps above. Do this deliberately, not by accident — it's the one
    part of this app that touches real money.
-7. **Turn on daily backups** (Railway → the service → Backups → Daily), and
-   **take a backup** (Owner Dashboard → Download backup) before any Railway
-   project/account migration, and before any "go live" change.
+7. **Take a backup once a week** (Owner Dashboard → Download backup), and before
+   any Railway project/account migration or "go live" change. "Restore backup"
+   puts it back. Railway's own daily backups need a paid plan.
 8. Optional cleanup, not urgent: the legacy `astoria-test.js` /
    `batch-test.js` / `loctest.js` / `test-locality.js` scripts at the repo
    root aren't part of the served app — fine to leave, fine to ask an
@@ -518,7 +531,7 @@ The app is now mainly the owner's own tool, run by Claude through a custom conne
 - **During a search** the big button says "Searching…" and the progress moves to the top of the screen at once, before the place is looked up. The page stops moving by itself as soon as the person scrolls, taps or types.
 - **Barbers and salons:** `isOtherSalon` in `agent/categories.js` keeps beauty salons out of a barber search and barbers out of "Salons", unless Google's label or the name says both. "Hair salon" keeps everything.
 - **Colours:** links are amber, and `--text-muted` is the darkest grey that can still be read on the dark background. Do not go darker.
-- Promise only what a search really gives: phone numbers, plus Instagram and TikTok when found. Emails are rare.
+- Promise only what a search really gives: phone numbers, plus e-mail, Instagram, Facebook and TikTok when found.
 
 ### What a normal search does and what AI adds (26 December 2026)
 
@@ -535,7 +548,7 @@ A comparison on the live site showed KFC written in Arabic, strangers' phone num
 Serper is the only real cost: about $1 per 1,000 credits, a map view is 3 credits (20 places), a look-up 1. The AI check is about $0.0004 per business. The order of work in `agent/index.js` is: what is free first, what is paid last, and nothing for a list that is thrown away.
 
 1. **Map views one at a time** (`scanBusinesses` in `agent/serper-places.js`). The next view is only paid for when the waiting list is too short. The views sit on a fixed grid, so two customers in one area share them.
-2. **A free business map** (`agent/open-places.js`): Overture Maps, millions of places with phone, website and Instagram. It adds businesses Google's ranking did not show, and it often knows a website Google Maps does not. The reading happens in a program of its own (`agent/open-places-reader.js`), because one big city needs a lot of memory. It ends itself after 3 quiet minutes and gets none of the app's keys.
+2. **A free business map** (`agent/open-places.js`): Overture Maps, millions of places with phone, website, e-mail, Facebook and Instagram. It adds businesses Google's ranking did not show, and it often knows a website Google Maps does not. The reading happens in a program of its own (`agent/open-places-reader.js`), because one big city needs a lot of memory. It ends itself after 3 quiet minutes and gets none of the app's keys.
 3. **Free check before any paid look-up** (`agent/free-check.js`): the free map, then the web addresses the name would have (`guessSite` in `agent/own-site.js`). Found one? Then the business is dropped at no cost. A name written only in Arabic is tried in the Latin spelling the free map knows. After the look-up, a newly found Instagram or TikTok name is tried as an address too (`siteOfHandle`: "@avindar_6" → avindar.net).
 4. **One look-up per business** (`enrichBusiness`). Thorough adds one for Instagram and TikTok (`secondLook`), and one for a missing direct number (`agent/phone-agent.js`, which first reads the pages already found, for free).
 5. **AI only in AI searches.** One business per request on purpose: with several in one request the AI could give one business the phone number of another, and it would save almost nothing, because the fixed rules at the start of each request are nearly free after the first time.
@@ -551,3 +564,13 @@ Serper is the only real cost: about $1 per 1,000 credits, a map view is 3 credit
 - **Safety limit per customer** (`costSteps` and `searchStyle` in `db/tiers.js`): a Pro customer costs at most $10 a month, a Starter customer $4.50 (the $10 is the owner's decision of 26 December 2026). `subscriptions.period_cost` goes up with every paid request, not at the end of a search. Pro: the chosen style until $5, Efficient until $6.80, quick checks until $7.60 (map, free sources, remembered look-ups), then one map view per search. AI searches go on looking businesses up until $9.20; the rest is for the AI itself. At $9.90 nothing is paid for any more. The limit is checked before each paid request (`isOverLimit` in `agent/meter.js`), so a long search or two side by side cannot pass it. Searches are never refused. The log tells the customer, the Terms say it, and a new month starts at 0. The owner is not limited. Owner page → Users → "Costs you" shows it.
 - **No credit left at Serper:** the free map and the free search engine carry on. If look-ups do not answer at all, a normal search goes on with quick checks and says so on each lead, an AI search ends and is given back.
 - **Measured** with a made-up town (the same one for the old and the new version, counting every credit): 20 leads used to cost about 40 credits (Efficient, and only 7 to 10 were found) and 130 to 175 (Thorough). Now it is 33 and 59 (50 leads: 69 and 129). The same search again: 0.
+
+## Free plan, restore, and the Free style (1 January 2027)
+
+- **Small server:** Railway's Free plan gives 0.5 GB of memory, one processor, a 0.5 GB volume and $5 of use a month, and puts the service to sleep after some minutes without outgoing traffic. Measured in a box of that size: 70 MB at rest, 12 big searches at once 259 MB. So: no pings on the WebSocket and no timers that call the internet, or it never sleeps. The shared memory of answers takes a quarter of the disk at most.
+- **Free style** (owner only, `mode: 'free'`): no Serper credit and no AI at all. `free` in `agent/meter.js` lets nothing be spent, `alone` in `agent/open-places.js` searches the free map further out, and remembered map views and look-ups are used. Real tests: 11 to 20 leads in 12 to 45 seconds in Riyadh, Jeddah, Dubai, Hoboken, Austin and Chicago. A customer who sends `free` gets Efficient. On Start it is the tick "Free search", in Claude's `find_leads` it is `mode: "free"` (no question about credits).
+- **Such leads were not seen on Google.** `phone_source` is `map`, they start unticked for messages ("Not looked up on Google yet"), score 7 at most, and the reason says "Look at Google first". One the map is not sure of (`sure`: confidence under 0.9) gets 6 and "it may have closed".
+- **E-mail and Facebook** (`facebook_url`): from the free map, OpenStreetMap and Google's listings, for every lead and style. Many shops put their Instagram, Facebook or WhatsApp where the website belongs; those links are read too. A third to almost all of the businesses without a website have a Facebook page there, one in ten to four in ten an e-mail address.
+- **The website behind an e-mail address** (`mailSite` in `agent/own-site.js`): info@shop.com may mean shop.com is theirs. The page is read before it counts. Measured on 104 real businesses: 39 had a website that way, 33 of them nobody would have guessed. Mail providers (`WEBMAIL`, `INTERNET_COMPANIES`) are left out, misspelt ones ("gamil.com") and addresses whose domain gets no mail are dropped, and a hotel group's, ministry's or university's address (`isBigHouse`) drops the business.
+- **Ladies' salons:** the free map calls every salon "Barber", so the name decides (`ONLY_WOMEN` in `agent/categories.js`).
+- **A pin is enough:** a search with coordinates works also when no map knows a name for the spot.

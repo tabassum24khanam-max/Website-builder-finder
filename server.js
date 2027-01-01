@@ -357,14 +357,16 @@ app.post('/api/searches', requireAuth, searchLimiter, (req, res, next) => { refr
   const zip = str(raw.zip, 20);
   const street = str(raw.street, 200);
   const { radius_km, radius, limit_count, count, lat, lng, no_website_only = true, ai_mode = false, exclude_names, skip_seen = false } = raw;
-  // Search style: 'efficient' (cheaper: fewer lookups, reuse recent results) or 'thorough' (everything, the original behaviour).
-  const mode = raw.mode === 'efficient' ? 'efficient' : 'thorough';
+  // Search style: 'efficient' (cheaper: fewer lookups, reuse recent results), 'thorough' (everything, the original
+  // behaviour) or, for the owner, 'free' (no credits at all: the free maps and what is remembered).
+  const mode = raw.mode === 'free' ? (isOwner(req.user) ? 'free' : 'efficient') : raw.mode === 'efficient' ? 'efficient' : 'thorough';
   const fresh = raw.fresh === true; // "Fresh results": ignore remembered answers (costs more)
   const effectiveRadius = parseInt(radius_km || radius) || 5;
   const effectiveCount = parseInt(limit_count || count) || 6;
 
-  if (!category || !(location || zip || street)) {
-    return res.status(400).json({ error: 'category and a location (city, zip, or neighborhood) are required' });
+  const pin = parseFloat(lat) && parseFloat(lng) ? `${parseFloat(lat).toFixed(4)}, ${parseFloat(lng).toFixed(4)}` : ''; // enough on its own: the map may not know a name for that spot
+  if (!category || !(location || zip || street || pin)) {
+    return res.status(400).json({ error: 'Choose a kind of business and a place first.' });
   }
 
   const quota = checkQuota(req.user);
@@ -413,7 +415,7 @@ app.post('/api/searches', requireAuth, searchLimiter, (req, res, next) => { refr
   // rejected request still burned a customer's monthly AI search).
   const sub = q.getSubscriptionByUserId.get(req.user.id);
   let aiModeAllowed = false;
-  if (ai_mode) {
+  if (ai_mode && mode !== 'free') {
     if (isOwnerUser) {
       aiModeAllowed = aiConfigured(); // owner has no cap, but needs an AI key to do anything different
     } else {
@@ -437,9 +439,9 @@ app.post('/api/searches', requireAuth, searchLimiter, (req, res, next) => { refr
   const city = (location || '').trim();
   const zipCode = (zip || '').trim();
   const neighborhood = (street || '').trim() || null;
-  const cleanLocation = city || zipCode || neighborhood || ''; // for DB / display
+  const cleanLocation = city || zipCode || neighborhood || pin; // for DB / display
   if (!category || !cleanLocation) {
-    return res.status(400).json({ error: 'category and a location (city, zip, or neighborhood) are required' });
+    return res.status(400).json({ error: 'Choose a kind of business and a place first.' });
   }
   // No key required: without SERPER_API_KEY (or with a dead one) discovery
   // falls back to OpenStreetMap and enrichment to the free DDG/Bing search.
@@ -459,7 +461,7 @@ app.post('/api/searches', requireAuth, searchLimiter, (req, res, next) => { refr
   if (aiModeAllowed && !isOwnerUser) { q.incrementAIUsage.run(req.user.id); q.setSearchUsedAI.run(searchId); }
   if (free) freeByIp.add(clientIp(req));
   // Safety limit: a customer who has cost a good part of what they pay gets a cheaper style.
-  const style = isOwnerUser ? { mode, saver: false }
+  const style = isOwnerUser ? { mode, saver: mode === 'free' }
     : free && q.countFreeCreditsToday.get((q.getUserByEmail.get(ownerEmail() || '') || {}).id || '').n >= FREE_CREDITS_PER_DAY ? { mode: 'efficient', saver: true }
       : searchStyle({ tier: quota.tier, spent: sub.period_cost, mode, ai: aiModeAllowed });
   q.setSearchMode.run({ id: searchId, mode: style.mode });
@@ -510,7 +512,7 @@ app.post('/api/searches', requireAuth, searchLimiter, (req, res, next) => { refr
     broadcast(data, req.user.id);
   };
   userBroadcast({ type: 'search_started', search });
-  if (style.saver) userBroadcast({ type: 'agent_log', searchId, level: 'info', message: `💡 ${free ? 'Many people are trying the app today' : 'You have searched a lot this month'}, so this search uses quick checks only. Look a business up on Google before you write to it.` });
+  if (style.saver && !isOwnerUser) userBroadcast({ type: 'agent_log', searchId, level: 'info', message: `💡 ${free ? 'Many people are trying the app today' : 'You have searched a lot this month'}, so this search uses quick checks only. Look a business up on Google before you write to it.` });
   else if (style.mode !== mode) userBroadcast({ type: 'agent_log', searchId, level: 'info', message: '💡 You have searched a lot this month, so this search runs in the Efficient style.' });
   // A search that fails on OUR side (crash, every data source down), or finds
   // nothing at all, must not cost the customer one of their searches. runSearch
@@ -642,6 +644,7 @@ app.get('/api/export/:searchId/excel', requireAuth, async (req, res) => {
     { header: 'IG Last Post', key: 'instagram_last_post', width: 14 },
     { header: 'TikTok', key: 'tiktok_handle', width: 20 },
     { header: 'TikTok URL', key: 'tiktok_url', width: 32 },
+    { header: 'Facebook', key: 'facebook_url', width: 36 },
     { header: 'LinkedIn', key: 'linkedin_company_url', width: 36 },
     { header: 'Owner', key: 'linkedin_owner_name', width: 20 },
     { header: 'Owner LinkedIn', key: 'linkedin_owner_url', width: 36 },
@@ -649,7 +652,7 @@ app.get('/api/export/:searchId/excel', requireAuth, async (req, res) => {
     { header: 'Status', key: 'status', width: 14 },
     { header: 'Notes', key: 'notes', width: 30 },
     { header: 'Found On', key: 'scraped_at', width: 20 },
-  ].filter(c => !/^(possible_website|owner_phone|tiktok|linkedin|instagram_(followers|posts|last))/.test(c.key) || leads.some(l => l[c.key])); // these are often empty from top to bottom
+  ].filter(c => !/^(possible_website|owner_phone|tiktok|facebook|linkedin|instagram_(followers|posts|last))/.test(c.key) || leads.some(l => l[c.key])); // these are often empty from top to bottom
 
   // Header style
   ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
@@ -693,7 +696,7 @@ app.get('/api/export/:searchId/pdf', requireAuth, async (req, res) => {
   doc.fontSize(10).fillColor('#888').text(`Generated: ${localTime(new Date(), req.query.tz)} | Total leads: ${leads.length}`, { align: 'center' });
   doc.moveDown();
 
-  const cols = ['Name', 'Phone', 'Score', 'Website', 'Email', 'Instagram / TikTok', 'Status'];
+  const cols = ['Name', 'Phone', 'Score', 'Website', 'Email', 'Online', 'Status'];
   const widths = [160, 100, 45, 70, 140, 175, 70];
   let x = 40;
   let y = doc.y;
@@ -719,7 +722,7 @@ app.get('/api/export/:searchId/pdf', requireAuth, async (req, res) => {
     const vals = [
       lead.name, lead.phone || '—', `${lead.ai_score || 0}/10`,
       !lead.website && lead.possible_website ? 'maybe, look first' : lead.website_status || 'none', lead.email || '—',
-      [lead.instagram_handle && `@${lead.instagram_handle}`, lead.tiktok_handle && `TikTok @${lead.tiktok_handle}`].filter(Boolean).join(' / ') || '—', lead.status || 'new',
+      [lead.instagram_handle && `@${lead.instagram_handle}`, lead.tiktok_handle && `TikTok @${lead.tiktok_handle}`, lead.facebook_url && 'Facebook'].filter(Boolean).join(' / ') || '—', lead.status || 'new',
     ];
     vals.forEach((val, i) => {
       drawCell(doc, val, x + 2, y + 3, widths[i] - 6);
