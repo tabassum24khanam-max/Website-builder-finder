@@ -31,6 +31,7 @@ router.get('/stats', requireOwner, (req, res) => {
     totalGuests,
     activeByTier,
     mrr: Math.round(mrr * 100) / 100,
+    testMoney: process.env.PAYPAL_MODE !== 'live', // PayPal's practice mode: nobody has paid anything
     totalSearches: q.countAllSearches.get().n,
     totalLeads: q.countAllLeads.get().n,
     totalMessages: q.listContacts.all().length,

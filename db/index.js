@@ -182,6 +182,8 @@ try { db.exec('ALTER TABLE leads ADD COLUMN possible_website TEXT'); } catch (_)
 // Search style + what the search actually cost (so Efficient vs Thorough can be compared).
 try { db.exec('ALTER TABLE users ADD COLUMN home_json TEXT'); } catch (_) {} // the customer's saved home location
 try { db.exec('ALTER TABLE users ADD COLUMN outreach_json TEXT'); } catch (_) {} // Messages page: name + templates
+// What free visitors used today and then deleted: deleting must not give the day's free searches back.
+db.exec('CREATE TABLE IF NOT EXISTS free_deleted (day TEXT PRIMARY KEY, searches INTEGER NOT NULL, credits REAL NOT NULL)');
 // One row per phone number, so "never contact" survives deleting the search
 // and the same business turning up again in another one.
 db.exec(`CREATE TABLE IF NOT EXISTS outreach (
@@ -302,10 +304,11 @@ const q = {
     WHERE id = @id
   `),
   getSearch:         db.prepare('SELECT * FROM searches WHERE id = ?'),
-  countFreeSearchesToday: db.prepare("SELECT COUNT(*) n FROM searches s JOIN subscriptions b ON b.user_id = s.user_id WHERE b.tier = 'free' AND s.user_id != ? AND s.status != 'error' AND s.created_at >= date('now')"),
-  countFreeCreditsToday: db.prepare("SELECT COALESCE(SUM(s.serper_credits), 0) n FROM searches s JOIN subscriptions b ON b.user_id = s.user_id WHERE b.tier = 'free' AND s.user_id != ? AND s.created_at >= date('now')"),
+  countFreeSearchesToday: db.prepare("SELECT COUNT(*) + COALESCE((SELECT searches FROM free_deleted WHERE day = date('now')), 0) n FROM searches s JOIN subscriptions b ON b.user_id = s.user_id WHERE b.tier = 'free' AND s.user_id != ? AND s.status != 'error' AND s.created_at >= date('now')"),
+  countFreeCreditsToday: db.prepare("SELECT COALESCE(SUM(s.serper_credits), 0) + COALESCE((SELECT credits FROM free_deleted WHERE day = date('now')), 0) n FROM searches s JOIN subscriptions b ON b.user_id = s.user_id WHERE b.tier = 'free' AND s.user_id != ? AND s.created_at >= date('now')"),
   listSearches:      db.prepare('SELECT * FROM searches ORDER BY created_at DESC'),
   listSearchesByUser: db.prepare('SELECT * FROM searches WHERE user_id = ? ORDER BY created_at DESC'),
+  keepFreeCount:     db.prepare("INSERT INTO free_deleted (day, searches, credits) SELECT date('now'), status != 'error', COALESCE(serper_credits, 0) FROM searches WHERE id = ? AND created_at >= date('now') ON CONFLICT (day) DO UPDATE SET searches = searches + excluded.searches, credits = credits + excluded.credits"),
   deleteSearch:      db.prepare('DELETE FROM searches WHERE id = ?'),
 
   insertLead: db.prepare(`

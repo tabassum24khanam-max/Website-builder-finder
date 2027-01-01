@@ -518,6 +518,8 @@
   .score-red { background: rgba(239,68,68,0.15); color: var(--red); border: 1px solid rgba(239,68,68,0.3); }
 
   /* Website status badges */
+  .maybe-site { display: block; max-width: 100%; color: var(--amber); text-decoration: none; font-size: 12px; }
+  td .maybe-site { max-width: 150px; margin-top: 4px; font-size: 11px; }
   .ws-badge {
     display: inline-flex;
     align-items: center;
@@ -1493,7 +1495,7 @@
       <div class="form-subtitle" id="auth-gate-subtitle" style="display:none;"></div>
       <div class="form-group" id="auth-email-group" style="margin-bottom:14px;">
         <label class="form-label">Email</label>
-        <input type="email" id="auth-email" placeholder="you@example.com" onkeydown="if(event.key==='Enter')submitAuth();">
+        <input type="email" id="auth-email" placeholder="you@example.com" autocomplete="username" onkeydown="if(event.key==='Enter')submitAuth();">
       </div>
       <div class="form-group" id="auth-password-group">
         <label class="form-label" id="auth-password-label">Password</label>
@@ -2080,7 +2082,7 @@
           <div class="bar-chart" id="chart-website"></div>
         </div>
         <div class="panel chart-container">
-          <div class="chart-title">Leads by AI Score Range</div>
+          <div class="chart-title">Leads by Score</div>
           <div class="bar-chart" id="chart-score"></div>
         </div>
       </div>
@@ -2096,7 +2098,7 @@
       <div class="page-header">
         <div>
           <div class="page-title">Owner Dashboard<span class="owner-badge">Owner-only</span></div>
-          <div class="page-sub">Users, revenue, and inbound messages across the whole app</div>
+          <div class="page-sub">Accounts, income and messages of the whole app</div>
         </div>
         <div class="flex gap-8" style="flex-wrap:wrap;">
           <button class="btn btn-ghost btn-sm" onclick="downloadOwnerBackup()" title="Saves everything in the app (customers, searches, leads, messages) as one file on this device">⬇ Download backup</button>
@@ -2113,7 +2115,7 @@
       </div>
 
       <div class="panel">
-        <div class="panel-header"><span class="panel-title">Infrastructure health</span></div>
+        <div class="panel-header"><span class="panel-title">Is everything working?</span></div>
         <div style="font-size:12px;font-weight:600;color:var(--text-dim);margin-bottom:8px;text-transform:uppercase;letter-spacing:0.4px;">Serper accounts</div>
         <div id="owner-serper-accounts" style="display:flex;flex-direction:column;gap:6px;margin-bottom:20px;"></div>
         <div style="font-size:12px;font-weight:600;color:var(--text-dim);margin-bottom:8px;text-transform:uppercase;letter-spacing:0.4px;">Setup checklist</div>
@@ -2787,7 +2789,7 @@ function connectWS() {
     state.wsConnected = false;
     setStatus('disconnected', 'Disconnected');
     if (ev && ev.code === 1008) { // the server says this session is over
-      checkAuth().then(u => { if (u) state.wsReconnectTimer = setTimeout(connectWS, 15000); else showToast('warn', '🔒', 'Your session ended. Please log in again.'); });
+      checkAuth().then(u => { if (u) state.wsReconnectTimer = setTimeout(scheduleReconnect, 12000); else showToast('warn', '🔒', 'Your session ended. Please log in again.'); });
       return;
     }
     scheduleReconnect();
@@ -3469,6 +3471,13 @@ function copyBuildPrompt() {
   );
 }
 
+// An address that may be theirs but could not be confirmed: look at it before calling them.
+const maybeSiteOf = lead => (lead.website ? '' : safeUrl(lead.possible_website || lead.possibleWebsite));
+function maybeSiteHtml(lead, words = 'May have a website: ') {
+  const url = maybeSiteOf(lead);
+  return url ? `<a class="maybe-site truncate" href="${escHtml(url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" title="Not confirmed. Look at it before you call them: ${escHtml(url)}">⚠️ ${words}${escHtml(url.replace(/^https?:\/\/(www\.)?/, '').replace(/\/$/, ''))}</a>` : '';
+}
+
 function buildLeadCard(lead) {
   const id = lead.id || lead._id;
   const name = lead.businessName || lead.name || 'Unknown';
@@ -3478,7 +3487,6 @@ function buildLeadCard(lead) {
   const email = lead.email || '';
   const ig = lead.instagram || lead.instagramHandle || '';
   const tt = lead.tiktok_handle || lead.tiktokHandle || '';
-  const maybeSite = /^https?:\/\//.test(lead.possible_website || lead.possibleWebsite || '') ? (lead.possible_website || lead.possibleWebsite) : '';
   const address = lead.address || '';
   const linkedin = lead.linkedin_owner_name || '';
   const reasoning = lead.ai_reasoning || '';
@@ -3505,13 +3513,13 @@ function buildLeadCard(lead) {
       ${email ? `<div class="lead-card-row">✉️ <span class="truncate">${escHtml(email)}</span></div>` : ''}
       ${ig ? `<div class="lead-card-row">📸 <span class="truncate">@${escHtml(ig.replace('@',''))}</span></div>` : ''}
       ${tt ? `<div class="lead-card-row">🎵 <span class="truncate">@${escHtml(tt.replace('@',''))}</span></div>` : ''}
-      ${maybeSite ? `<div class="lead-card-row" title="Not confirmed — check before pitching">⚠️ <a href="${escHtml(maybeSite)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" class="truncate" style="color:var(--amber);">May have a website: ${escHtml(maybeSite.replace(/^https?:\/\//, '').replace(/\/$/, ''))}</a></div>` : ''}
+      ${maybeSiteOf(lead) ? `<div class="lead-card-row">${maybeSiteHtml(lead)}</div>` : ''}
       <div class="lead-card-row"><a href="${googleSearchUrl(lead)}" target="_blank" rel="noopener" onclick="event.stopPropagation()" style="color:var(--blue);text-decoration:none;">🔎 Open on Google</a></div>
     </div>
     <div class="lead-card-details">
       ${address ? `<div class="lead-card-row" style="margin-bottom:8px;">📍 ${escHtml(address)}</div>` : ''}
       ${linkedin ? `<div class="lead-card-row" style="margin-bottom:8px;">💼 ${escHtml(linkedin)}</div>` : ''}
-      ${reasoning ? `<div style="font-size:11px;color:var(--text-dim);line-height:1.4;margin-bottom:8px;"><strong>AI Notes:</strong> ${escHtml(reasoning.length > 120 ? reasoning.slice(0, 120) + '…' : reasoning)}</div>` : ''}
+      ${reasoning ? `<div style="font-size:11px;color:var(--text-dim);line-height:1.4;margin-bottom:8px;"><strong>Why:</strong> ${escHtml(reasoning.length > 120 ? reasoning.slice(0, 120) + '…' : reasoning)}</div>` : ''}
     </div>
     <div class="lead-actions">
       ${phone ? `<a class="main" href="tel:${escHtml(phone.replace(/[^+\d]/g, ''))}">Call</a>` : ''}
@@ -3617,7 +3625,7 @@ function renderLeadsTable() {
         <small>${escHtml(lead.category || '')}${lead.city ? ' · ' + escHtml(lead.city) : ''}</small>
       </div></td>
       <td class="c-score"><div class="${scoreBadgeClass(score)} score-badge">${score}</div></td>
-      <td class="c-site">${wsBadgeHtml(wsStatus)}</td>
+      <td class="c-site">${wsBadgeHtml(wsStatus)}${maybeSiteHtml(lead, '')}</td>
       <td class="c-mkt">
         <div class="mkt-bar-wrap">
           <div class="mkt-bar"><div class="mkt-bar-fill" style="width:${mktScore*10}%;background:${mktBarColor(mktScore)}"></div></div>
@@ -3659,8 +3667,9 @@ function copyToClipboard(leadId) {
   const name = lead.businessName || lead.name || 'Unknown';
   const phone = lead.phone || '';
   const email = lead.email || '';
-  const ig = lead.instagramHandle || '';
-  const text = `${name}\n${phone}\n${email}\n${ig}`;
+  const at = h => String(h || '').replace('@', '');
+  const ig = at(lead.instagram || lead.instagramHandle || lead.instagram_handle), tt = at(lead.tiktokHandle || lead.tiktok_handle);
+  const text = [name, phone, email, ig && 'Instagram: @' + ig, tt && 'TikTok: @' + tt, lead.address].filter(Boolean).join('\n');
 
   navigator.clipboard.writeText(text).then(
     () => showToast('success', '📋', 'Lead info copied!'),
@@ -3721,7 +3730,7 @@ function openLeadModal(id) {
       <div class="section-label">Scores</div>
       <div class="score-badges-row">
         <div class="score-large ${scoreBadgeClass(score)}" style="font-size:15px;padding:8px 18px;">
-          🤖 AI Score <strong>${score}/10</strong>
+          Score <strong>${score}/10</strong>
         </div>
         <div style="display:flex;flex-direction:column;gap:4px;flex:1;max-width:200px;">
           <div style="font-size:12px;color:var(--text-dim)">Marketing Score: <strong style="color:var(--text)">${mktScore}/10</strong></div>
@@ -3740,17 +3749,17 @@ function openLeadModal(id) {
           <div class="detail-label">Business Phone</div>
           <div class="detail-value">${lead.phone ? `<a href="tel:${escHtml(lead.phone)}">${escHtml(lead.phone)}</a>` : '<span class="text-dim">–</span>'}</div>
         </div>
-        <div class="detail-item">
+        ${(lead.owner_phone||lead.ownerPhone) ? `<div class="detail-item">
           <div class="detail-label">Owner / Manager Phone</div>
-          <div class="detail-value">${(lead.owner_phone||lead.ownerPhone) ? `<a href="tel:${escHtml(lead.owner_phone||lead.ownerPhone)}">${escHtml(lead.owner_phone||lead.ownerPhone)}</a>` : '<span class="text-dim">–</span>'}</div>
-        </div>
+          <div class="detail-value"><a href="tel:${escHtml(lead.owner_phone||lead.ownerPhone)}">${escHtml(lead.owner_phone||lead.ownerPhone)}</a></div>
+        </div>` : ''}
         <div class="detail-item">
           <div class="detail-label">Address</div>
           <div class="detail-value">${escHtml(lead.address || lead.fullAddress || '–')}</div>
         </div>
         <div class="detail-item">
           <div class="detail-label">Rating</div>
-          <div class="detail-value">${lead.rating ? `⭐ ${lead.rating}` : '–'}</div>
+          <div class="detail-value">${lead.rating ? `⭐ ${escHtml(lead.rating)}` : '–'}</div>
         </div>
         <div class="detail-item">
           <div class="detail-label">Google Maps</div>
@@ -3765,6 +3774,7 @@ function openLeadModal(id) {
           <div class="detail-value">
             ${siteHref ? `<a href="${escHtml(siteHref)}" target="_blank">${escHtml(lead.website)}</a>` : escHtml(lead.website)}
             ${wsBadgeHtml(wsStatus)}
+            ${maybeSiteOf(lead) ? `<div style="margin-top:6px;">${maybeSiteHtml(lead)}<small style="display:block;color:var(--text-dim);margin-top:2px;">Not confirmed. Look at it before you call them.</small></div>` : ''}
           </div>
         </div>
         <div class="detail-item">
@@ -3791,13 +3801,13 @@ function openLeadModal(id) {
             return `<a href="${escHtml(link)}" target="_blank">🎵 @${escHtml(h||'tiktok')}</a>`;
           })()}</div>
         </div>
-        <div class="detail-item">
+        ${(()=>{
+          const url = safeUrl(lead.linkedin_company_url||lead.linkedinCompanyUrl||lead.linkedin);
+          return url ? `<div class="detail-item">
           <div class="detail-label">LinkedIn</div>
-          <div class="detail-value">${(()=>{
-            const url = safeUrl(lead.linkedin_company_url||lead.linkedinCompanyUrl||lead.linkedin);
-            return url ? `<a href="${escHtml(url)}" target="_blank">Company LinkedIn ↗</a>` : '<span class="text-dim">–</span>';
-          })()}</div>
-        </div>
+          <div class="detail-value"><a href="${escHtml(url)}" target="_blank">Company LinkedIn ↗</a></div>
+        </div>` : '';
+        })()}
       </div>
     </div>
 
@@ -3821,12 +3831,11 @@ function openLeadModal(id) {
     </div>`;
     })()}
 
-    <!-- AI Reasoning -->
+    <!-- Why this score -->
     ${lead.aiReasoning || lead.reasoning ? `
     <div>
-      <div class="section-label">AI Analysis</div>
+      <div class="section-label">Why this score</div>
       <div class="ai-reasoning">
-        <div class="ai-reasoning-label">🤖 AI Reasoning</div>
         ${escHtml(lead.aiReasoning || lead.reasoning)}
       </div>
     </div>` : ''}
@@ -4038,7 +4047,8 @@ function findMoreFromHistory(id) {
 
 async function deleteSearch(id) {
   const count = state.allLeads.filter(l => (l.searchId || l.search_id) === id).length;
-  if (!await ask('Delete this search?', { text: count ? `Its ${count} lead${count > 1 ? 's' : ''} will be deleted with it, for good.` : 'It will be gone for good.', yes: 'Delete', danger: true })) return;
+  const running = (state.allSearches.find(s => (s.id || s._id) === id) || {}).status === 'running';
+  if (!await ask('Delete this search?', { text: (running ? 'It is still running and will be stopped. ' : '') + (count ? `Its ${count} lead${count > 1 ? 's' : ''} will be deleted with it, for good.` : 'It will be gone for good.'), yes: 'Delete', danger: true })) return;
   const r = await apiFetch(`/api/searches/${id}`, { method: 'DELETE' }).catch(() => null);
   if (!r || !(r.ok || r.status === 404)) return showToast('error', '⚠️', 'Not deleted. Check your connection and try again.');
   state.allSearches = state.allSearches.filter(s => (s.id || s._id) !== id);
@@ -4099,7 +4109,7 @@ async function openHistoryModal(searchId) {
       tr.innerHTML = `
         <td class="c-name"><div class="td-name">${escHtml(lead.businessName||lead.name||'–')}</div></td>
         <td class="c-score"><div class="${scoreBadgeClass(score)} score-badge">${score}</div></td>
-        <td class="c-site">${wsBadgeHtml(wsStatus)}</td>
+        <td class="c-site">${wsBadgeHtml(wsStatus)}${maybeSiteHtml(lead, '')}</td>
         <td class="td-dim c-phone">${escHtml(lead.phone||'–')}</td>
         ${onlineCell(lead)}
         <td class="c-status">${statusChipHtml(status)}</td>
@@ -4178,9 +4188,7 @@ async function renderAnalytics() {
     const pct = Math.round((v / wsMax) * 100);
     return `<div class="bar-row">
       <div class="bar-label">${label}</div>
-      <div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${wsColors[k]||'var(--blue)'}">
-        ${v > 0 ? `<span class="bar-val">${v}</span>` : ''}
-      </div></div>
+      <div class="bar-track">${v ? `<div class="bar-fill" style="width:${pct}%;background:${wsColors[k]||'var(--blue)'}"><span class="bar-val">${v}</span></div>` : ''}</div>
     </div>`;
   }).join('') || '<div class="text-dim" style="font-size:13px;">No data yet</div>';
 
@@ -4199,9 +4207,7 @@ async function renderAnalytics() {
     const pct = Math.round((v / scoreMax) * 100);
     return `<div class="bar-row">
       <div class="bar-label">${label}</div>
-      <div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${scoreColors[label]}">
-        ${v > 0 ? `<span class="bar-val">${v}</span>` : ''}
-      </div></div>
+      <div class="bar-track">${v ? `<div class="bar-fill" style="width:${pct}%;background:${scoreColors[label]}"><span class="bar-val">${v}</span></div>` : ''}</div>
     </div>`;
   }).join('') || '<div class="text-dim" style="font-size:13px;">No data yet</div>';
 
@@ -4316,13 +4322,13 @@ function loadOwnerStats() {
   const statsEl = document.getElementById('owner-stats');
   apiFetch('/api/owner/stats').then(r => r.json()).then(stats => {
     const cards = [
-      { label: 'Real users', value: stats.totalUsers },
-      { label: 'Guest sessions', value: stats.totalGuests },
-      { label: 'MRR estimate', value: `$${stats.mrr.toFixed(2)}` },
-      { label: 'Starter subs', value: stats.activeByTier.starter },
-      { label: 'Pro subs', value: stats.activeByTier.pro },
-      { label: 'Total searches', value: stats.totalSearches },
-      { label: 'Total leads', value: stats.totalLeads },
+      { label: 'Accounts', value: stats.totalUsers },
+      { label: 'Visitors without account', value: stats.totalGuests },
+      { label: stats.testMoney ? 'A month, test money only' : 'Income a month', value: `$${stats.mrr.toFixed(2)}` },
+      { label: 'Pay for Starter', value: stats.activeByTier.starter },
+      { label: 'Pay for Pro', value: stats.activeByTier.pro },
+      { label: 'Searches', value: stats.totalSearches },
+      { label: 'Leads found', value: stats.totalLeads },
       { label: 'Messages', value: stats.totalMessages },
     ];
     statsEl.innerHTML = cards.map(c => `
@@ -4351,7 +4357,7 @@ function renderOwnerUsers() {
   tbody.innerHTML = rows.map(u => `
     <tr>
       <td>${escHtml(u.email)}</td>
-      <td style="text-transform:capitalize;">${escHtml(u.tier || 'free')}</td>
+      <td style="text-transform:capitalize;">${u.isOwner && u.tier === 'free' ? 'Owner' : escHtml(u.tier || 'free')}</td>
       <td>${escHtml(u.status || '—')}</td>
       <td>${(u.tier && u.tier !== 'free') ? fmtDate(u.period_end) : '—'}</td>
       <td>${u.searches_used_lifetime ?? 0}</td>
@@ -4751,7 +4757,7 @@ function statusChipHtml(status) {
     converted: 'status-converted',
     skipped:   'status-skipped',
   };
-  return `<span class="status-chip ${map[status]||'status-new'}">${capitalize(status||'new')}</span>`;
+  return `<span class="status-chip ${map[status]||'status-new'}">${escHtml(capitalize(status||'new'))}</span>`;
 }
 
 function runBadgeHtml(status) {
@@ -5475,6 +5481,8 @@ function setAuthMode(mode) {
   document.getElementById('auth-email-group').style.display = mode === 'reset' ? 'none' : '';
   document.getElementById('auth-password-group').style.display = mode === 'forgot' ? 'none' : '';
   document.getElementById('auth-password-label').textContent = mode === 'reset' ? 'New password' : 'Password';
+  document.getElementById('auth-password').placeholder = mode === 'login' ? 'Your password' : 'At least 8 characters';
+  document.getElementById('auth-password').autocomplete = mode === 'login' ? 'current-password' : 'new-password'; // lets the phone fill in or suggest one
   document.getElementById('auth-forgot-row').style.display = mode === 'login' ? 'block' : 'none';
   const toggleRow = document.getElementById('auth-toggle-row');
   toggleRow.style.display = (mode === 'claim' || mode === 'reset') ? 'none' : 'block';
@@ -5752,8 +5760,8 @@ function renderUserInfo(user, subscription) {
 // ─── Landing page content: fake live-search demo + FAQ accordion ───────────
 const LANDING_DEMO_LEADS = [
   { icon: '🍕', name: "Tony's Pizzeria", tag: 'No website found', score: 9 },
-  { icon: '💇', name: 'Glow Hair Studio', tag: 'Instagram only', score: 8 },
-  { icon: '🔧', name: 'QuickFix Auto', tag: 'No website found', score: 7 },
+  { icon: '🌮', name: 'Casa Lupita Tacos', tag: 'Instagram only', score: 8 },
+  { icon: '🍜', name: 'Lucky Noodle Bar', tag: 'No website found', score: 7 },
 ];
 
 function renderLandingDemo() {
@@ -5775,7 +5783,7 @@ const LANDING_FAQS = [
   { q: 'What counts as one search?', a: 'One category + location + radius combination. Each time you tap "Re-search" or "Find more" it runs a new scan of the area (skipping businesses you already have) and uses one search from your plan.' },
   { q: 'What is AI Deep Research?', a: 'Every search finds businesses and checks them with simple rules. With AI deep research, an AI also reads what Google says about each one. It removes big brands, wrong numbers and businesses that already have a website, and writes one line about each. It is part of Starter and Pro.' },
   { q: 'Can I cancel anytime?', a: 'Yes. Subscriptions are billed monthly via PayPal and can be cancelled anytime from the pricing page. You keep your plan until the end of the period you already paid for, and you are never charged again.' },
-  { q: 'What if I want a refund?', a: 'Yes — email us within 7 days of your first payment for a full refund, no questions asked. Renewals can be refunded within 48 hours if you have not used that month\'s searches. Full details are on our <a href="/refunds" target="_blank">refund policy</a> page.' },
+  { q: 'Can I get my money back?', a: 'Yes. Write to us within 7 days of your first payment and you get all of it back, no questions asked. Renewals can be refunded within 48 hours if you have not used that month\'s searches. Full details are on our <a href="/refunds" target="_blank">refund policy</a> page.' },
   { q: 'What happens to my guest data if I sign up later?', a: '"Save my leads" upgrades your current guest session into a real login in place — same searches, same history, same account. Nothing is lost.' },
 ];
 
@@ -6000,6 +6008,9 @@ function pricingActionHtml(card, currentTier, sub) {
   if (cardRank === myRank) {
     return `<div style="background:rgba(240,165,0,0.08);color:var(--amber);padding:8px 12px;border-radius:6px;font-size:12px;font-weight:600;text-align:center;margin-bottom:24px;border:1px solid rgba(240,165,0,0.2);">Your current plan</div>`;
   }
+  if (cardRank < myRank && sub && sub.status === 'comped') {
+    return `<div style="color:var(--text-dim);padding:9px 12px;border-radius:6px;font-size:12px;text-align:center;margin-bottom:24px;border:1px solid var(--border);">Included in your plan</div>`;
+  }
   if (cardRank < myRank) {
     return `<button class="btn btn-ghost" type="button" style="width:100%;justify-content:center;margin-bottom:24px;" onclick="cancelSubscription()">Cancel plan to switch</button>`;
   }
@@ -6050,7 +6061,9 @@ async function openUpgrade() {
     slots('<button class="btn btn-ghost" type="button" style="width:100%;justify-content:center;" disabled>Opening soon</button>');
     msgEl.style.color = 'var(--text)';
     const left = cu ? Math.max(0, 5 - ((currentSub && currentSub.searches_used_lifetime) || 0)) : 5;
-    msgEl.innerHTML = `Paid plans open soon. ${left === 5 ? 'Your 5 free searches work now.' : left ? `You still have ${left} free search${left === 1 ? '' : 'es'}.` : 'You have used your 5 free searches.'} <a href="#" onclick="openContactForm();return false;" style="color:var(--amber);font-weight:600;">Tell me when they open</a>`;
+    const until = currentSub && currentSub.status !== 'active' && currentSub.period_end ? new Date(currentSub.period_end).toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' }) : '';
+    if (currentTier !== 'free') msgEl.textContent = `You have the ${PRICING_CARDS.find(c => c.key === currentTier).label} plan${until ? ' until ' + until : ''}. New plans cannot be bought yet.`;
+    else msgEl.innerHTML = `Paid plans open soon. ${left === 5 ? 'Your 5 free searches work now.' : left ? `You still have ${left} free search${left === 1 ? '' : 'es'}.` : 'You have used your 5 free searches.'} <a href="#" onclick="openContactForm();return false;" style="color:var(--amber);font-weight:600;">Tell me when they open</a>`;
     msgEl.style.display = 'block';
     return;
   }

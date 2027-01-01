@@ -11,7 +11,7 @@
 // run without it. Switch it off with OPEN_PLACES=off.
 //
 // The reading happens in a program of its own: Manhattan alone is 45 MB, which would hold up
-// everybody else and make the server big for good. It needs 150 MB at most, is closed after a
+// everybody else and make the server big for good. It needs up to 190 MB, is closed after a
 // few quiet minutes, and if it ever dies the server does not notice.
 
 const { fork } = require('child_process');

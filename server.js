@@ -182,6 +182,9 @@ wss.on('connection', (ws, request) => {
   sessionFromCookieHeader(request.headers.cookie, (userId, sid) => {
     if (!userId) { ws.close(1008, 'not logged in'); clients.delete(ws); return; } // nothing to stream to an anonymous socket
     ws.userId = userId; ws.sid = sid;
+    // One person has a few tabs and devices, not hundreds: the oldest connection makes way.
+    const mine = [...clients].filter(c => c.userId === userId);
+    for (const old of mine.slice(0, Math.max(0, mine.length - 10))) { clients.delete(old); old.close(1013, 'too many connections'); }
   });
   ws.on('close', () => clients.delete(ws));
   ws.on('error', () => clients.delete(ws));
@@ -284,10 +287,14 @@ app.get('/api/searches/:id', requireAuth, (req, res) => {
   res.json({ ...withCost(search, req.user), leads });
 });
 
-app.delete('/api/searches/:id', requireAuth, (req, res) => {
+const runs = new Map(); // the searches going on right now: id -> a promise that ends when they do
+app.delete('/api/searches/:id', requireAuth, async (req, res) => {
   const search = q.getSearch.get(req.params.id);
   if (!search || search.user_id !== req.user.id) return res.status(404).json({ error: 'Not found' });
-  q.deleteSearch.run(req.params.id);
+  // A search that is still running is stopped first: it would go on spending search credits for nobody.
+  if (stopSearch(search.id)) await Promise.race([runs.get(search.id), new Promise(r => setTimeout(r, 4000).unref())]);
+  if (isFreeUser(req.user)) q.keepFreeCount.run(search.id);
+  q.deleteSearch.run(search.id);
   res.json({ success: true });
 });
 
@@ -519,11 +526,11 @@ app.post('/api/searches', requireAuth, searchLimiter, (req, res, next) => { refr
       userBroadcast({ type: 'agent_log', searchId, level: 'warn', message: '⚠️ The AI did not answer, so these results are not AI-checked. This AI search was not counted.' });
     }
   };
-  runSearch(search, userBroadcast).then(refundIfFailed).catch(err => {
+  runs.set(searchId, runSearch(search, userBroadcast).then(refundIfFailed).catch(err => {
     q.updateSearchStatus.run({ id: searchId, status: 'error', leads_found: 0 });
     refundIfFailed();
     userBroadcast({ type: 'search_error', searchId, error: err.message });
-  });
+  }).finally(() => runs.delete(searchId)));
 });
 
 app.post('/api/searches/:id/stop', requireAuth, (req, res) => {
@@ -619,13 +626,15 @@ app.get('/api/export/:searchId/excel', requireAuth, async (req, res) => {
     { header: 'City', key: 'city', width: 16 },
     { header: 'Address', key: 'address', width: 30 },
     { header: 'Phone', key: 'phone', width: 18 },
+    { header: 'Owner Phone', key: 'owner_phone', width: 18 },
     { header: 'Website', key: 'website', width: 30 },
     { header: 'Website Status', key: 'website_status', width: 16 },
+    { header: 'May Be Their Website (look first)', key: 'possible_website', width: 32 },
     { header: 'Rating', key: 'rating', width: 8 },
     { header: 'Reviews', key: 'review_count', width: 10 },
-    { header: 'AI Score', key: 'ai_score', width: 10 },
+    { header: 'Score', key: 'ai_score', width: 10 },
     { header: 'Marketing Score', key: 'marketing_score', width: 16 },
-    { header: 'AI Reasoning', key: 'ai_reasoning', width: 40 },
+    { header: 'Why', key: 'ai_reasoning', width: 40 },
     { header: 'Email', key: 'email', width: 28 },
     { header: 'Instagram', key: 'instagram_handle', width: 20 },
     { header: 'IG Followers', key: 'instagram_followers', width: 14 },
@@ -640,7 +649,7 @@ app.get('/api/export/:searchId/excel', requireAuth, async (req, res) => {
     { header: 'Status', key: 'status', width: 14 },
     { header: 'Notes', key: 'notes', width: 30 },
     { header: 'Found On', key: 'scraped_at', width: 20 },
-  ];
+  ].filter(c => !/^(possible_website|owner_phone|tiktok|linkedin|instagram_(followers|posts|last))/.test(c.key) || leads.some(l => l[c.key])); // these are often empty from top to bottom
 
   // Header style
   ws.getRow(1).font = { bold: true, color: { argb: 'FFFFFFFF' } };
@@ -709,7 +718,7 @@ app.get('/api/export/:searchId/pdf', requireAuth, async (req, res) => {
     x = 40;
     const vals = [
       lead.name, lead.phone || '—', `${lead.ai_score || 0}/10`,
-      lead.website_status || 'none', lead.email || '—',
+      !lead.website && lead.possible_website ? 'maybe, look first' : lead.website_status || 'none', lead.email || '—',
       [lead.instagram_handle && `@${lead.instagram_handle}`, lead.tiktok_handle && `TikTok @${lead.tiktok_handle}`].filter(Boolean).join(' / ') || '—', lead.status || 'new',
     ];
     vals.forEach((val, i) => {
