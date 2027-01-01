@@ -11,8 +11,8 @@
 // run without it. Switch it off with OPEN_PLACES=off.
 //
 // The reading happens in a program of its own: Manhattan alone is 45 MB, which would hold up
-// everybody else and make the server big for good. It is closed after a few quiet minutes,
-// which gives all of that memory back, and if it ever dies the server does not notice.
+// everybody else and make the server big for good. It needs 150 MB at most, is closed after a
+// few quiet minutes, and if it ever dies the server does not notice.
 
 const { fork } = require('child_process');
 const path = require('path');
@@ -25,9 +25,9 @@ const enabled = () => String(process.env.OPEN_PLACES || '').toLowerCase() !== 'o
 
 function start() {
   // It reads files from the internet, so it gets none of the keys.
-  const env = { MALLOC_ARENA_MAX: '2' };
+  const env = { MALLOC_ARENA_MAX: '2', MALLOC_MMAP_THRESHOLD_: '1000000' }; // big blocks go back to the system at once
   for (const k of ['PATH', 'HTTPS_PROXY', 'NO_PROXY', 'NODE_USE_ENV_PROXY', 'NODE_EXTRA_CA_CERTS', 'NODE_NO_WARNINGS']) if (process.env[k]) env[k] = process.env[k];
-  const c = fork(path.join(__dirname, 'open-places-reader.js'), [], { env, execArgv: ['--max-old-space-size=160'] });
+  const c = fork(path.join(__dirname, 'open-places-reader.js'), [], { env, execArgv: ['--max-old-space-size=100', '--max-semi-space-size=2', '--expose-gc'] });
   const gone = (why) => {
     if (reader === c) reader = null;
     for (const [id, o] of waiting) if (o.from === c) settle(id, null);

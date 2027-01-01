@@ -13,8 +13,6 @@
 //   kind 'fast' — enrichment, query generation, phone agent (cheap model)
 //   kind 'deep' — AI deep-search mode (frontier model where the provider has one)
 
-const { OpenAI } = require('openai');
-
 const PLACEHOLDER = /paste-your-key/i;
 
 const _clients = new Map(); // config signature → OpenAI client
@@ -43,6 +41,7 @@ function getAI(kind = 'fast', { timeoutMs = 30000, maxRetries = 0, feature = nul
 
   const sig = [provider, baseURL || '', timeoutMs, maxRetries].join('|');
   if (!_clients.has(sig)) {
+    const { OpenAI } = require('openai'); // loaded with the first question
     _clients.set(sig, new OpenAI({ apiKey, baseURL, timeout: timeoutMs, maxRetries }));
   }
   return { client: instrument(_clients.get(sig), provider, feature || (kind === 'deep' ? 'deep-research' : 'other')), model, fallbackModel, provider };

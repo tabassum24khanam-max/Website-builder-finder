@@ -41,8 +41,10 @@ const SOUND = { ب: 'b', ت: 't', ث: 't', ج: 'j', خ: 'k', د: 'd', ذ: 'd', �
 const sound = w => (/[\u0621-\u064a]/.test(w) ? [...w].map(c => SOUND[c] || '').join('') : w.replace(/[^a-z]|[aeiouwyh]/g, '').replace(/x/g, 'ks').replace(/[qgc]/g, 'k').replace(/p/g, 'b').replace(/v/g, 'f')).replace(/(.)\1+/g, '$1');
 
 // The words of a name that identify it, per script. `area`: city, district and address; `placed`: one of them stood in the name.
+let town = { area: null }; // the words of the last area: it is the same one for thousands of names in a row
 function nameWords(name, area = '') {
-  const near = split(area).map(stem), skip = new Set(near), sounds = new Set(near.filter(w => /^[a-z]+$/.test(w)).map(sound).filter(x => x.length >= 2));
+  if (town.area !== area) { const near = split(area).map(stem); town = { area, skip: new Set(near), sounds: new Set(near.filter(w => /^[a-z]+$/.test(w)).map(sound).filter(x => x.length >= 2)) }; }
+  const { skip, sounds } = town;
   const all = split(name).map(stem).filter(w => !isGeneric(w) && !/^\d+$/.test(w));
   const ar = w => /[\u0621-\u064a]/.test(w);
   const own = all.filter(w => !skip.has(w) && !(ar(w) && sounds.has(sound(w))));

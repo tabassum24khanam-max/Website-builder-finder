@@ -11,8 +11,11 @@
 // leads that will actually be shown (see processBusiness), and a fresh request
 // always overwrites what is stored, so popular areas stay current by themselves.
 //
+// Replies are kept packed, which takes a quarter of the room.
+//
 // Disable entirely with SERPER_MEMORY=off.
 const crypto = require('crypto');
+const { deflateRawSync, inflateRawSync } = require('zlib');
 
 const DAY = 864e5;
 const days = (name, def) => { const n = parseFloat(process.env[name]); return (Number.isFinite(n) && n > 0 ? n : def) * DAY; };
@@ -37,6 +40,9 @@ function canonical(body) {
 }
 const keyFor = (path, body, about) => crypto.createHash('sha1').update(path + '\n' + (about ? 'about ' + about : JSON.stringify(canonical(body)))).digest('hex');
 
+const pack = data => deflateRawSync(JSON.stringify(data));
+const unpack = data => JSON.parse(typeof data === 'string' ? data : inflateRawSync(data)); // older ones are plain text
+
 const db = () => require('../db').db;
 
 // → { data, ageMs, credits } | null
@@ -49,7 +55,7 @@ function getSerper(path, body, about) {
       const ageMs = r ? Date.now() - r.fetched_at : 0;
       if (!r || ageMs > ttlFor(path)) continue;
       db().prepare('UPDATE serper_cache SET hits = hits + 1 WHERE cache_key = ?').run(key);
-      return { data: JSON.parse(r.data), ageMs, credits: r.credits || 1 };
+      return { data: unpack(r.data), ageMs, credits: r.credits || 1 };
     } catch (_) {}
   }
   return null;
@@ -71,7 +77,7 @@ function putSerper(path, body, data, credits, about) {
     const clean = { ...data }; delete clean._free; delete clean._ageMs;
     db().prepare(`INSERT INTO serper_cache (cache_key, path, data, fetched_at, credits, hits) VALUES (?, ?, ?, ?, ?, 0)
       ON CONFLICT(cache_key) DO UPDATE SET data = excluded.data, fetched_at = excluded.fetched_at, credits = excluded.credits`)
-      .run(keyFor(path, body, about), path, JSON.stringify(clean), Date.now(), credits || 1);
+      .run(keyFor(path, body, about), path, pack(clean), Date.now(), credits || 1);
   } catch (_) {}
 }
 
@@ -105,10 +111,12 @@ function purge() {
     d.prepare("DELETE FROM serper_cache WHERE (path = '/search' AND fetched_at < ?) OR (path != '/search' AND fetched_at < ?)").run(Date.now() - ttlFor('/search'), Date.now() - ttlFor('/maps'));
     d.prepare('DELETE FROM area_cache WHERE fetched_at < ?').run(Date.now() - AREA_TTL());
     const n = d.prepare('SELECT COUNT(*) AS n FROM serper_cache').get().n;
-    // The disk is small and shared with the customers' accounts, so the memory
-    // stops at a size. Freed space is used again by the database.
+    // The disk is small and shared with the customers' accounts: the memory stops at a quarter
+    // of it, and makes way when it is nearly full. Freed space is used again by the database.
     const size = d.prepare('SELECT COALESCE(SUM(octet_length(data)), 0) AS n FROM serper_cache').get().n;
-    const max = (parseFloat(process.env.MEMORY_MAX_MB) > 0 ? parseFloat(process.env.MEMORY_MAX_MB) : 200) * 1e6;
+    const { totalMb, freeMb } = require('../db').storage(), asked = parseFloat(process.env.MEMORY_MAX_MB);
+    const most = (asked > 0 ? asked : Math.min(200, (totalMb || 800) / 4)) * 1e6, missing = freeMb === null ? 0 : (60 - freeMb) * 1e6;
+    const max = missing > 0 ? Math.max(0, Math.min(most, size - missing)) : most;
     if (size > max) d.prepare('DELETE FROM serper_cache WHERE cache_key IN (SELECT cache_key FROM serper_cache ORDER BY fetched_at ASC LIMIT ?)').run(Math.ceil(n * (1 - 0.8 * max / size)));
   } catch (e) { console.error('Memory clean-up failed:', e.message); }
 }

@@ -7,6 +7,7 @@ if (!fs.existsSync(dataDir)) fs.mkdirSync(dataDir, { recursive: true });
 
 const db = new Database(path.join(dataDir, 'leadhunter.db'));
 db.pragma('journal_mode = WAL');
+db.pragma('journal_size_limit = 16000000'); // the file with the latest changes shrinks again after a big one
 db.pragma('foreign_keys = ON');
 
 // Base schema MUST be created before the migrations below run — on a brand
@@ -555,12 +556,14 @@ function dropOldGuests() {
   for (const u of old.filter(x => !live.has(x.id)).slice(0, 100)) deleteUserCompletely(u.id);
 }
 
-// For the Owner page: how much room the database takes and how much is left.
+// How much room the database takes, how much is left and how big the disk is. Deleted rows leave
+// empty room inside the file, which is used again: that counts as free.
 function storage() {
   const size = (f) => { try { return fs.statSync(path.join(dataDir, f)).size; } catch (_) { return 0; } };
-  let free = null;
-  try { const d = fs.statfsSync(dataDir); free = Math.round(d.bavail * d.bsize / 1e6); } catch (_) {}
-  return { usedMb: Math.round((size('leadhunter.db') + size('leadhunter.db-wal')) / 1e6), freeMb: free };
+  const mb = n => Math.round(n / 1e6), empty = db.pragma('freelist_count', { simple: true }) * db.pragma('page_size', { simple: true });
+  let free = null, total = null;
+  try { const d = fs.statfsSync(dataDir); free = mb(d.bavail * d.bsize + empty); total = mb(d.blocks * d.bsize); } catch (_) {}
+  return { usedMb: mb(size('leadhunter.db') + size('leadhunter.db-wal') - empty), freeMb: free, totalMb: total };
 }
 
 // A redeploy / crash kills in-flight searches, leaving them 'running' forever

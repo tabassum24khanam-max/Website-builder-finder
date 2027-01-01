@@ -6,9 +6,6 @@ const { WebSocketServer } = require('ws');
 const { createServer } = require('http');
 const path = require('path');
 const { v4: uuid } = require('uuid');
-const ExcelJS = require('exceljs');
-const PDFDocument = require('pdfkit');
-
 const cookie = require('cookie');
 const cookieSignature = require('cookie-signature');
 
@@ -612,6 +609,7 @@ app.get('/api/export/:searchId/excel', requireAuth, async (req, res) => {
     leads = q.getLeadsBySearch.all(req.params.searchId);
   }
 
+  const ExcelJS = require('exceljs'); // big libraries are loaded when somebody needs them: a small server has no room for all of them at once
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('Leads');
 
@@ -676,6 +674,7 @@ app.get('/api/export/:searchId/pdf', requireAuth, async (req, res) => {
     leads = q.getLeadsBySearch.all(req.params.searchId);
   }
 
+  const PDFDocument = require('pdfkit');
   const doc = new PDFDocument({ margin: 40, size: 'A4', layout: 'landscape' });
   res.setHeader('Content-Type', 'application/pdf');
   res.setHeader('Content-Disposition', `attachment; filename=leads-${Date.now()}.pdf`);
