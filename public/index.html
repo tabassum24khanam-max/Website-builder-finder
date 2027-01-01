@@ -1468,7 +1468,7 @@
       <a href="/privacy" target="_blank">Privacy</a>
       <a href="/refunds" target="_blank">Refunds</a>
     </div>
-    © 2026 LeadHunter AI. All rights reserved.<br>
+    © LeadHunter AI. All rights reserved.<br>
     Map data © OpenStreetMap contributors and Overture Maps Foundation
   </div>
 </div>
@@ -2186,6 +2186,18 @@
   </div><!-- /main -->
 </div><!-- /app -->
 
+<!-- ===== QUESTION BOX: instead of the browser's own pop-ups, which stop everything and freeze the Claude extension ===== -->
+<div class="modal-overlay" id="ask-box" role="alertdialog" aria-modal="true" aria-labelledby="ask-title" aria-describedby="ask-text" style="z-index:10050;" onclick="if(event.target===this)askDone(false);">
+  <form class="modal" style="max-width:420px;" autocomplete="off" onsubmit="event.preventDefault(); askDone(true);">
+    <div class="modal-body" style="gap:10px;">
+      <div class="modal-title" id="ask-title"></div>
+      <div id="ask-text" style="font-size:13.5px;line-height:1.55;color:var(--text-dim);overflow-wrap:anywhere;"></div>
+      <input type="text" id="ask-typed" aria-label="Type it here" autocapitalize="off" spellcheck="false">
+    </div>
+    <div class="modal-footer"><span class="spacer"></span><button type="button" class="btn btn-ghost" id="ask-no" onclick="askDone(false)">Cancel</button><button type="submit" class="btn" id="ask-yes">Yes</button></div>
+  </form>
+</div>
+
 <!-- ===== LEAD DETAIL MODAL ===== -->
 <div class="modal-overlay" id="lead-modal">
   <div class="modal modal-wide">
@@ -2385,7 +2397,7 @@ async function checkVersion() {
   if (live && live !== MY_VERSION) el.innerHTML = '<button onclick="location.reload()">New version ready. Tap to update</button>';
   else el.textContent = live ? `✓ Latest version · ${MY_VERSION}` : 'Could not check the version';
 }
-setInterval(checkVersion, 5 * 60000);
+setInterval(() => { if (!document.hidden) checkVersion(); }, 5 * 60000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkVersion(); });
 
 // ─── Start page (owner only) ────────────────────────────────────────────────
@@ -2727,7 +2739,8 @@ document.getElementById('msg-root').addEventListener('click', async (ev) => {
   const b = ev.target.closest('[data-mark]'); if (!b) return;
   const card = b.closest('.msg-card'), state = b.dataset.mark;
   if (card.dataset.busy) { ev.preventDefault(); return; }
-  if (state === 'stopped' && !confirm('Never message this business again?')) return;
+  if (state === 'stopped' && !await ask('Never message this business again?', { yes: 'Never again', danger: true })) return;
+  if (card.dataset.busy) return;
   card.dataset.busy = '1';
   const remembered = rememberMessage(card);
   const r = await apiFetch('/api/outreach/mark', { method: 'POST', keepalive: true, body: JSON.stringify({ state, lead_id: card.dataset.lead || undefined, phone: card.dataset.phone }) }).catch(() => null);
@@ -2792,10 +2805,13 @@ function connectWS() {
   };
 }
 
+// A page that nobody looks at waits until it is seen again. Otherwise every forgotten
+// tab would wake a sleeping server up, all day long.
 function scheduleReconnect() {
   clearTimeout(state.wsReconnectTimer);
-  state.wsReconnectTimer = setTimeout(connectWS, 3000);
+  state.wsReconnectTimer = setTimeout(() => { if (!document.hidden || state.activeSearchId) connectWS(); }, 3000);
 }
+document.addEventListener('visibilitychange', () => { if (!document.hidden && state.ws && state.ws.readyState > 1) connectWS(); });
 
 function handleWsEvent(data) {
   // A second search of yours (another tab, or one Claude started) must not mix
@@ -3913,7 +3929,8 @@ async function deleteLeadFromModal() {
 }
 
 async function deleteLead(id) {
-  if (!confirm('Delete this lead permanently?')) return false;
+  const lead = state.allLeads.find(l => (l.id || l._id) === id);
+  if (!await ask('Delete this lead?', { text: `${lead ? lead.name : 'It'} will be gone for good.`, yes: 'Delete', danger: true })) return false;
   const r = await apiFetch(`/api/leads/${id}`, { method: 'DELETE' }).catch(() => null);
   if (!r || !(r.ok || r.status === 404)) { showToast('error', '⚠️', 'Not deleted. Check your connection and try again.'); return false; }
   state.allLeads = state.allLeads.filter(l => (l.id || l._id) !== id);
@@ -4020,7 +4037,8 @@ function findMoreFromHistory(id) {
 }
 
 async function deleteSearch(id) {
-  if (!confirm('Delete this search and its leads?')) return;
+  const count = state.allLeads.filter(l => (l.searchId || l.search_id) === id).length;
+  if (!await ask('Delete this search?', { text: count ? `Its ${count} lead${count > 1 ? 's' : ''} will be deleted with it, for good.` : 'It will be gone for good.', yes: 'Delete', danger: true })) return;
   const r = await apiFetch(`/api/searches/${id}`, { method: 'DELETE' }).catch(() => null);
   if (!r || !(r.ok || r.status === 404)) return showToast('error', '⚠️', 'Not deleted. Check your connection and try again.');
   state.allSearches = state.allSearches.filter(s => (s.id || s._id) !== id);
@@ -4367,7 +4385,7 @@ function openOwnerUser(id) {
   document.getElementById('owner-user-body').innerHTML = `
     <div id="owner-user-msg" style="display:none;font-size:13px;padding:10px 12px;border-radius:6px;background:var(--surface2);"></div>
     ${u.isOwner ? hint('Your own account: here you can only undo a plan you bought to test the payments.') : `
-    ${btn('🎁 Give free plan…', `ownerGrant('${id}')`)}${hint('Starter or Pro for N months, no payment (testing, partners, goodwill).')}
+    ${btn('🎁 Give free plan…', `ownerGrant('${id}')`)}${hint('Starter or Pro for some months, without paying (for a test, a partner, or to say sorry).')}
     ${btn('🔑 Make password-reset link', `ownerResetLink('${id}')`)}${hint('For "I can\'t log in". Link is shown here and emailed if email is set up.')}`}
     ${paid && u.paypal_subscription_id ? btn('⏹ Stop renewals (keep access to period end)', `ownerAct('${id}','cancel-subscription','Stop this customer\'s renewals? They keep access until the period ends.')`) : ''}
     ${paid && u.paypal_subscription_id ? btn('💸 Refund last payment + end plan', `ownerAct('${id}','refund','Refund their most recent PayPal payment IN FULL, cancel the subscription and end their paid access now? ${lastOwnerHealth && lastOwnerHealth.paypal.mode !== 'live' ? 'Test mode: no real money moves.' : 'This moves real money.'}')`, true) : ''}
@@ -4413,14 +4431,21 @@ async function ownerDo(id, action) {
   } catch (e) { ownerMsg('❌ ' + e.message, false); }
 }
 
-async function ownerGrant(id) {
-  const tier = (prompt('Which plan? Type starter or pro', 'pro') || '').trim().toLowerCase();
-  if (!tier) return;
-  const months = parseInt(prompt('How many months? (1–24)', '1'), 10);
-  if (!months) return;
+function ownerGrant(id) {
+  ownerMsg('');
+  const box = document.getElementById('owner-user-msg');
+  box.innerHTML = `<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;white-space:normal;">
+    <select id="grant-tier" aria-label="Plan" style="width:auto;"><option value="pro">Pro</option><option value="starter">Starter</option></select><span>for</span>
+    <select id="grant-months" aria-label="Months" style="width:auto;">${[1, 2, 3, 6, 12, 24].map(n => `<option value="${n}">${n} month${n > 1 ? 's' : ''}</option>`).join('')}</select>
+    <button class="btn btn-amber btn-sm">Give it</button></div>`;
+  box.querySelector('button').onclick = () => ownerGive(id, document.getElementById('grant-tier').value, +document.getElementById('grant-months').value);
+  box.scrollIntoView({ block: 'nearest' });
+}
+async function ownerGive(id, tier, months) {
+  ownerMsg('Working…');
   try {
     const r = await ownerCall('POST', `/users/${id}/grant`, { tier, months });
-    ownerMsg(`Done — ${tier} until ${fmtDate(r.until)}.`);
+    ownerMsg(`Done. ${tier === 'pro' ? 'Pro' : 'Starter'} until ${fmtDate(r.until)}.`);
     await ownerRefreshUsers();
   } catch (e) { ownerMsg('❌ ' + e.message, false); }
 }
@@ -4435,10 +4460,9 @@ async function ownerResetLink(id) {
 
 async function ownerDelete(id) {
   const u = ownerUsers.find(x => x.id === id);
-  const typed = prompt(`PERMANENTLY delete ${u.email} and all their searches and leads?\nType the email to confirm:`);
-  if (!typed) return;
+  if (!await ask('Delete this account?', { text: `${u.email} and all their searches and leads will be gone for good. Type the email address to go on.`, yes: 'Delete for good', danger: true, typed: u.email })) return;
   try {
-    await ownerCall('DELETE', `/users/${id}`, { confirmEmail: typed });
+    await ownerCall('DELETE', `/users/${id}`, { confirmEmail: u.email });
     closeOwnerUser();
     showToast('info', '🗑', 'Account deleted.');
     await ownerRefreshUsers();
@@ -4510,7 +4534,7 @@ async function loadOwnerClaude() {
     ${d.connections.length ? d.connections.map(c => `<div style="display:flex;gap:10px;align-items:center;justify-content:space-between;flex-wrap:wrap;padding:10px 12px;background:var(--surface2);border-radius:var(--radius);margin-bottom:6px;"><span><strong style="color:var(--text);">${escHtml(c.client_name)}</strong><br>Last used: ${escHtml(when(c.last_used_at))}</span><button class="btn btn-ghost btn-sm" data-disconnect="${escHtml(c.id)}">Disconnect</button></div>`).join('') : 'Nothing is connected.'}`;
   el.querySelector('[data-copy-url]').onclick = () => navigator.clipboard.writeText(d.url).then(() => showToast('success', '✓', 'Copied'), () => showToast('error', '⚠️', 'Could not copy. Select the address by hand.'));
   el.querySelectorAll('[data-disconnect]').forEach(b => { b.onclick = async () => {
-    if (!confirm('Disconnect Claude from this app?')) return;
+    if (!await ask('Disconnect Claude from this app?', { yes: 'Disconnect', danger: true })) return;
     const x = await apiFetch('/api/claude/connections/' + b.dataset.disconnect, { method: 'DELETE' }).catch(() => null);
     if (!x || !x.ok) showToast('error', '⚠️', 'Could not disconnect. Try again.');
     loadOwnerClaude();
@@ -4607,7 +4631,7 @@ function renderOwnerHealth(health) {
   if (setupEl) setupEl.innerHTML = [
     ...(health.ai ? [healthRow(health.ai.ok, 'AI key', health.ai.note)] : []),
     healthRow(!!m.configured && m.working !== false, 'Email sending', !m.configured ? 'OFF. Add BREVO_API_KEY in Railway. Until then nobody can reset a password by email.' : m.working === false ? 'NOT working: ' + m.error : (m.working ? 'on, from ' : 'set, not checked yet, from ') + m.from),
-    ...(health.storage ? [healthRow(health.storage.freeMb == null || health.storage.freeMb > 200, 'Space for data', `database ${health.storage.usedMb} MB${health.storage.freeMb == null ? '' : `, ${health.storage.freeMb.toLocaleString()} MB free`}`)] : []),
+    ...(health.storage ? [healthRow(health.storage.freeMb == null || health.storage.freeMb > 75, 'Space for data', `database ${health.storage.usedMb} MB${health.storage.freeMb == null ? '' : `, ${health.storage.freeMb.toLocaleString()} MB free`}`)] : []),
     healthRow(!!c.appUrlSet, 'Public app URL', c.appUrlSet ? 'set' : 'not set — set APP_URL so reset links point at your site'),
     healthRow(!!c.ownerPasswordSet, 'Owner password variable', c.ownerPasswordSet ? 'set' : 'OWNER_PASSWORD not set'),
     healthRow(true, 'Session secret', c.sessionSecretFromEnv ? 'from SESSION_SECRET' : 'auto-generated on disk (fine while the disk persists)'),
@@ -4620,10 +4644,9 @@ function renderOwnerHealth(health) {
 // this must never be re-run casually (it duplicates, never reuses).
 async function runPaypalSetup() {
   const mode = (lastOwnerHealth && lastOwnerHealth.paypal && lastOwnerHealth.paypal.mode) || 'sandbox';
-  const warning = mode === 'live'
-    ? 'This is LIVE mode — it will create REAL PayPal billing plans. Continue only for first-time live setup.'
-    : 'This creates new sandbox Product/Plans/Webhook. Continue only for first-time setup or a fresh environment.';
-  if (!confirm(warning)) return;
+  const text = mode === 'live' ? 'This is live mode: real PayPal plans are made, and customers pay real money with them. Only needed once, when you go live.'
+    : 'Makes new test plans at PayPal. Only needed once, when the app is set up for the first time.';
+  if (!await ask('Set PayPal up?', { text, yes: 'Set it up' })) return;
 
   const resultEl = document.getElementById('owner-paypal-setup-result');
   resultEl.style.display = 'block';
@@ -4756,6 +4779,28 @@ function updateBadge() {
 // ============================================================
 //  TOAST
 // ============================================================
+// Asks something in the middle of the screen. → true or false. With `typed`, that
+// has to be written first (for what cannot be undone).
+let askDone = () => {};
+function ask(title, { text = '', yes = 'Yes', no = 'Cancel', danger = false, typed = '' } = {}) {
+  askDone(false); // one question at a time
+  const el = id => document.getElementById('ask-' + id), before = document.activeElement, field = el('typed'), go = el('yes');
+  el('title').textContent = title; el('text').textContent = text; el('text').style.display = text ? '' : 'none';
+  el('no').textContent = no; go.textContent = yes; go.className = 'btn ' + (danger ? 'btn-red' : 'btn-amber');
+  field.value = ''; field.style.display = typed ? '' : 'none';
+  const right = () => { go.disabled = !!typed && field.value.trim().toLowerCase() !== typed.toLowerCase(); };
+  field.oninput = right; right();
+  el('box').classList.add('open');
+  (typed ? field : danger ? el('no') : go).focus();
+  return new Promise(answer => { askDone = said => {
+    if (said && go.disabled) return;
+    askDone = () => {}; el('box').classList.remove('open');
+    if (before && before.isConnected) before.focus({ preventScroll: true });
+    answer(said);
+  }; });
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && document.getElementById('ask-box').classList.contains('open')) { e.stopPropagation(); askDone(false); } }, true);
+
 function showToast(type, icon, message) {
   const container = document.getElementById('toast-container');
   const toast = document.createElement('div');
@@ -6099,7 +6144,7 @@ function renderPaypalButton(containerId, planId) {
 // Cancels the CURRENT paid subscription so a lower tier's card stops showing
 // "you'd double-subscribe" and starts showing a real Subscribe button again.
 async function cancelSubscription() {
-  if (!confirm('Cancel your plan? You keep it until the end of the period you already paid for, and you will not be charged again.')) return;
+  if (!await ask('Cancel your plan?', { text: 'You keep it until the end of the time you have paid for, and you will not be charged again.', yes: 'Cancel my plan', no: 'Keep it', danger: true })) return;
   const msgEl = document.getElementById('upgrade-msg');
   msgEl.style.color = '';
   msgEl.textContent = 'Cancelling…';
@@ -6139,7 +6184,7 @@ async function submitContactForm(e) {
   const message = form.message.value.trim();
 
   if (!email || !message) {
-    alert('Please fill in all required fields.');
+    form.reportValidity();
     return;
   }
 
