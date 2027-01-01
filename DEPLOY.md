@@ -1,8 +1,10 @@
 # Deploying LeadHunter AI on Railway (fresh start)
 
 **You have an old account whose trial ended?** Do this first: Plans page →
-**Downgrade to Free** ($0) → redeploy the service → log in as owner → Owner →
-**Download backup**. Volumes of an ended trial are deleted after 30 days.
+**Downgrade to Free** ($0) → open the service, press `Ctrl+K` and choose
+**Deploy Latest Commit** (the **Redeploy** button repeats the old version) → log in
+as owner → Owner → **Download backup**. Volumes of an ended trial are deleted
+after 30 days. If the app runs there on Free, it can simply stay there.
 
 Everything below is a clean setup, for a new account. About 20 minutes. Order
 matters — the **Volume** step protects your customers' data. The app fits the

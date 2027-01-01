@@ -30,7 +30,7 @@ Run all of them before every push to the live branch. A change that breaks one o
 | `cost-limit` | no customer costs more than they pay |
 | `limits-and-logins`, `bad-intentions` | free limits, sign-ups, passwords, two searches at a time, attempts to get around all that |
 | `passwords-…` | the helper thread for passwords |
-| `places-and-regions`, `place-lookup`, `phone-numbers` | where a search looks, and whose phone number is shown |
+| `places-and-regions`, `place-lookup`, `unknown-place`, `phone-numbers` | where a search looks, and whose phone number is shown |
 | `same-name-elsewhere`, `website-next-door`, `who-is-it`, `names-and-handles`, `mail-providers`, `not-a-website` | is this theirs? the checks that keep wrong leads out |
 | `free-style` | the owner's search style without credits; e-mail and Facebook |
 | `with-and-without-ai` | the same search with and without AI |

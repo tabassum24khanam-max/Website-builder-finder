@@ -279,9 +279,9 @@ async function runSearchInner(searchConfig, broadcast, ctx) {
     if (!nothing) broadcast({ type: 'agent_log', searchId, level: 'success', message: `\n✅ Search complete — ${leadsFound} leads saved` });
     broadcast({ type: 'search_complete', searchId, total: leadsFound, researchMode: isResearch, ...(nothing ? { noNewResults: isResearch } : {}) });
   } catch (err) {
-    log(`❌ Fatal error: ${err.message}`, 'error');
+    log(err.plain ? `❌ ${err.message}` : `❌ The search failed: ${err.message}`, 'error');
     q.updateSearchStatus.run({ id: searchId, status: 'error', leads_found: leadsFound });
-    broadcast({ type: 'search_error', searchId, error: err.message });
+    broadcast({ type: 'search_error', searchId, error: err.message, plain: !!err.plain });
   } finally {
     clearTimeout(timer);
     activeSearches.delete(searchId);
@@ -347,7 +347,10 @@ async function* findCandidates({ category, city, neighborhood, zip, country, lat
       return true;
     }).slice(0, want * 2 + excludeSet.size)); // extras are free: the loop stops at the target, and skips (website/no contact) need replacements
     if (b.length) yield b;
-  } catch (e) { log(`⚠️  OpenStreetMap also failed: ${e.message}`, 'warn'); }
+  } catch (e) {
+    if (e.plain && !info.answered) throw e;
+    log(`⚠️  OpenStreetMap also failed: ${e.message}`, 'warn');
+  }
 
   if (!info.answered && !shouldStop()) throw new Error('no search source answered');
 }

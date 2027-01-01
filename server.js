@@ -507,7 +507,7 @@ app.post('/api/searches', requireAuth, searchLimiter, (req, res, next) => { refr
       if (data.type === 'search_cost') return;
       // Supplier names, credits and raw errors mean nothing to a customer.
       if (data.type === 'agent_log' && /serper|credit|openai|deepseek|api key/i.test(data.message || '')) return;
-      if (data.type === 'search_error') data = { ...data, error: 'Something went wrong on our side. This search was not counted. Please try again.' };
+      if (data.type === 'search_error') data = { ...data, error: `${data.plain ? data.error : 'Something went wrong on our side. Please try again.'} This search was not counted.` };
     }
     broadcast(data, req.user.id);
   };

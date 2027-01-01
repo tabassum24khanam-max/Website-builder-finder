@@ -1606,7 +1606,7 @@
       <div style="display:flex;flex-wrap:wrap;justify-content:center;gap:12px;font-size:12px;color:var(--text-dim);">
         <div>• Cancel anytime</div>
         <div>• No lock-in</div>
-        <div>• Monthly quota resets each billing cycle</div>
+        <div>• New searches every month</div>
         <div>• Email support</div>
         <div>• <a href="/refunds" target="_blank" style="color:var(--text-dim);">7-day money-back guarantee</a></div>
         <div>• <a href="/terms" target="_blank" style="color:var(--text-dim);">Terms</a> · <a href="/privacy" target="_blank" style="color:var(--text-dim);">Privacy</a></div>
@@ -2470,7 +2470,7 @@ function startEvent(ev) {
   if (!startOpened) return;
   if (ev.type === 'lead_found') startBusy(true, `Searching. ${stEl('live-leads-grid').children.length} found so far.`);
   if (ev.type === 'search_started') startBusy(true, 'Searching. This can take a few minutes.');
-  if (/^search_(complete|stopped|error)$/.test(ev.type)) startEnded(ev.type === 'search_error' ? 'The search failed. Try again.' : ev.total ? `Done. ${ev.total} new businesses found.` : 'Nothing new here. Try further away or another kind of business.');
+  if (/^search_(complete|stopped|error)$/.test(ev.type)) startEnded(ev.type === 'search_error' ? (ev.plain ? ev.error : 'The search failed. Try again.') : ev.total ? `Done. ${ev.total} new businesses found.` : 'Nothing new here. Try further away or another kind of business.');
 }
 function startEnded(text) { startBusy(false, text); if (state.currentPage === 'start') loadStart(); }
 
@@ -3169,7 +3169,7 @@ async function resyncActiveSearch() {
     }
     if (s.status === 'done') handleSearchComplete(id, (s.leads || []).length, false, false);
     else if (s.status === 'stopped') handleSearchStopped(id, (s.leads || []).length);
-    else if (s.status === 'error') handleSearchError(id, 'Something went wrong on our side. This search was not counted. Please try again.');
+    else if (s.status === 'error') handleSearchError(id, 'Something went wrong on our side. Please try again. This search was not counted.');
     const end = { done: 'search_complete', stopped: 'search_stopped', error: 'search_error' }[s.status];
     if (end) startEvent({ type: end, total: (s.leads || []).length });
   } catch (_) { /* offline — try again next time */ } finally { resyncing = false; }
@@ -5964,7 +5964,7 @@ const PRICING_CARDS = [
   },
   {
     key: 'starter', label: 'Starter', tagline: 'For freelancers & small teams', price: '$9', suffix: '/mo',
-    detail: '60 searches/month · resets each billing cycle',
+    detail: '60 new searches every month',
     // Deliberately NOT a colored border/glow: a full-card amber outline read
     // as "this one is selected" that should move when a different card is
     // clicked (it never did — POPULAR is just a static recommendation, not
@@ -5981,7 +5981,7 @@ const PRICING_CARDS = [
   },
   {
     key: 'pro', label: 'Pro', tagline: 'For agencies & power users', price: '$19.99', suffix: '/mo',
-    detail: '150 searches/month · resets each billing cycle',
+    detail: '150 new searches every month',
     badge: 'BEST VALUE', badgeBg: 'var(--green)', accent: 'var(--green)', border: 'var(--border)', glow: '',
     features: [
       ['✓', '150 searches a month', true],

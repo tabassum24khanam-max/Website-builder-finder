@@ -193,6 +193,26 @@ const assert = require('assert');
       assert(!/credit/i.test(await p.innerText('#page-new-search')), "credits are the owner's business");
     };
   }
+  T['Start: a place no map knows is said in plain words'] = async () => {
+    const p = await P.open(SZ.phone);
+    await p.login('owner@example.com');
+    await p.waitForSelector('#page-start', { state: 'visible' });
+    const mine = turn.then(async () => {
+      W.fetch = async u => (/nominatim/.test(u) ? { ok: true, status: 200, json: async () => [] } : null);
+      await p.evaluate(() => {
+        document.getElementById('st-cat').value = '';
+        document.getElementById('st-custom').value = 'Barber';
+      });
+      await p.fill('#st-where', 'Xyzzyburg');
+      await p.evaluate(() => (document.getElementById('st-free').checked = true));
+      await p.evaluate(() => startFind());
+      await p.waitForFunction(() => /No map knows/.test(document.getElementById('st-status').textContent), null, { timeout: 20000 });
+      assert.match(await p.innerText('#st-status'), /Check the spelling, or paste a link from Google Maps\.$/);
+      W.fetch = null;
+    });
+    turn = mine.catch(() => {});
+    return mine;
+  };
   await P.run('free style', T, H);
 })().catch(e => {
   console.log('FAIL', e.stack.slice(0, 900));

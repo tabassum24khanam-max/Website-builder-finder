@@ -136,11 +136,10 @@ async function findBusinessesOSM({ category, location, country, lat, lng, radius
   if (!lat || !lng) {
     const q = `${location}${country ? ', ' + country : ''}`;
     log(`📍 Geocoding "${q}"...`);
-    // Try the full string, then the city alone, then the country — most robust.
+    // The full words, then without the country. Never the country alone: its middle is a desert.
     let geo = await geocode(q);
     if (!geo && country) geo = await geocode(location);
-    if (!geo && country) geo = await geocode(country);
-    if (!geo) throw new Error(`Could not geocode "${q}". Try a more specific location.`);
+    if (!geo) throw Object.assign(new Error('No map knows this place. Check the spelling, or paste a link from Google Maps.'), { plain: true }); // plain = said to people as it is
     lat = geo.lat;
     lng = geo.lng;
     log(`📍 Search center: ${geo.display}`);

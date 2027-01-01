@@ -235,7 +235,7 @@ tests/                     `npm test`, see below. Not in the Docker image
 **No build step.** There's no webpack/vite/bundler — `public/index.html` is
 served as-is by Express's static file middleware. Edit it directly.
 
-**Tests: `npm test`** (since 1 January 2027, about two minutes). 47 files in
+**Tests: `npm test`** (since 1 January 2027, about two minutes). 48 files in
 `tests/` run the real app against a made-up outside world: PayPal, Google
 (Serper), the AI, mail, maps and websites. Nothing is spent and nothing reaches
 the internet, and keys or a `.env` on the computer are ignored. Part of them
@@ -581,4 +581,5 @@ Serper is the only real cost: about $1 per 1,000 credits, a map view is 3 credit
 - **The website behind an e-mail address** (`mailSite` in `agent/own-site.js`): info@shop.com may mean shop.com is theirs. The page is read before it counts. Measured on 104 real businesses: 39 had a website that way, 33 of them nobody would have guessed. Mail providers (`WEBMAIL`, `INTERNET_COMPANIES`) are left out, misspelt ones ("gamil.com") and addresses whose domain gets no mail are dropped, and a hotel group's, ministry's or university's address (`isBigHouse`) drops the business.
 - **Ladies' salons:** the free map calls every salon "Barber", so the name decides (`ONLY_WOMEN` in `agent/categories.js`).
 - **A pin is enough:** a search with coordinates works also when no map knows a name for the spot.
+- **A place no map knows** gives a plain message (`plain: true` on the error) in the app, on Start and for customers; every other failure keeps the general one. The middle of a country is never searched in its place.
 - **The AI option** is now one sentence with a tick ("Let an AI check every business too"); without the plan for it, it says "Starter" and a tap opens the plans, like the locked distances do. The old names "AI Search" / "AI Deep Research" made the normal search look as if it used AI.
