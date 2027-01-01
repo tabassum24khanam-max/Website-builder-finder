@@ -1267,8 +1267,9 @@
     animation: chipPop 0.12s ease;
   }
   .chip-opt.locked { opacity: 0.55; }
-  .chip-opt.locked .lock-tag {
-    font-size: 9.5px; font-weight: 700; text-transform: uppercase;
+  #ai-mode-label.locked input { opacity: 0.4; pointer-events: none; } /* so a tap on the box reaches the label */
+  .chip-opt.locked .lock-tag, #ai-mode-label.locked .lock-tag {
+    font-size: 9.5px; font-weight: 700; text-transform: uppercase; white-space: nowrap;
     background: var(--surface3); padding: 1px 5px; border-radius: 4px; color: var(--text-muted);
   }
 
@@ -1902,8 +1903,8 @@
         <div class="form-group not-free" style="margin-bottom:16px;">
           <label class="form-label">AI deep research</label>
             <label id="ai-mode-label" style="display:flex;align-items:center;gap:8px;padding:10px 12px;background:var(--surface2);border:1px solid var(--border);border-radius:var(--radius);cursor:pointer;font-size:13px;" title="Without AI the app finds the businesses and checks them with simple rules. With AI deep research, an AI also reads what Google says about each one and removes big brands, wrong numbers and businesses that already have a website.">
-              <input type="checkbox" id="ai-mode" onchange="updateAiModeName()" style="accent-color:var(--amber);width:16px;height:16px;cursor:pointer;">
-              <span>🤖 <span id="ai-mode-name">AI Search</span> <span id="ai-mode-usage" style="color:var(--text-dim)"></span></span>
+              <input type="checkbox" id="ai-mode" style="accent-color:var(--amber);width:16px;height:16px;cursor:pointer;">
+              <span>🤖 Let an AI check every business too <span id="ai-mode-usage" style="color:var(--text-dim)"></span></span>
             </label>
         </div>
 
@@ -5900,46 +5901,30 @@ function showAllChips() {
   b.textContent = all ? 'Show fewer' : 'Show all kinds'; b.setAttribute('aria-expanded', all);
 }
 
-// Keeps the visible mode name in sync with the checkbox: unchecked = the
-// default single-lookup "AI Search", checked = the agent-driven "AI Deep
-// Research". When the control is disabled (Free tier), it always names the
-// LOCKED feature ("AI Deep Research") regardless of checked state — showing
-// "AI Search (Starter+ only)" here would wrongly imply the free default mode
-// itself needs a paid plan, when only the deep-research toggle does.
-function updateAiModeName() {
-  const nameEl = document.getElementById('ai-mode-name');
-  const checkbox = document.getElementById('ai-mode');
-  if (!nameEl || !checkbox) return;
-  nameEl.textContent = (checkbox.disabled || checkbox.checked) ? 'AI Deep Research' : 'AI Search';
-}
-
 function applyTierGating(tier, subscription, unlimited) {
   gateSelectOptions(document.getElementById('radius-select'), tier);
   gateSelectOptions(document.getElementById('count-select'), tier);
   renderChipsFromSelect('radius-select', 'radius-chips');
   renderChipsFromSelect('count-select', 'count-chips');
 
-  // AI Deep Research: greyed out entirely on Free, shows remaining uses on Starter/Pro
+  // AI deep research: locked on Free (a tap shows the plans), shows what is left on Starter/Pro
   const AI_CAPS = { free: 0, starter: 5, pro: 20 };
   const cap = AI_CAPS[tier] ?? 0;
   const aiCheckbox = document.getElementById('ai-mode');
   const aiUsageLabel = document.getElementById('ai-mode-usage');
   const aiLabel = document.getElementById('ai-mode-label');
   if (aiCheckbox && aiUsageLabel && aiLabel) {
-    if (cap === 0) {
+    aiCheckbox.disabled = !cap;
+    aiLabel.classList.toggle('locked', !cap);
+    if (!cap) {
       aiCheckbox.checked = false;
-      aiCheckbox.disabled = true;
-      aiLabel.style.opacity = '0.5';
-      aiLabel.style.cursor = 'not-allowed';
-      aiUsageLabel.textContent = '(Starter+ only)';
+      aiUsageLabel.innerHTML = '<span class="lock-tag">🔒 Starter</span>';
+      aiLabel.onclick = () => { showToast('info', '🔒', 'AI deep research comes with the Starter plan.'); openUpgrade(); };
     } else {
       const used = (subscription && subscription.ai_searches_used) || 0;
-      aiCheckbox.disabled = false;
-      aiLabel.style.opacity = '1';
-      aiLabel.style.cursor = 'pointer';
-      aiUsageLabel.textContent = unlimited ? '(unlimited — owner)' : `(${Math.max(0, cap - used)}/${cap} left this month)`;
+      aiLabel.onclick = null;
+      aiUsageLabel.textContent = unlimited ? '(unlimited for you)' : `(${Math.max(0, cap - used)} of ${cap} left this month)`;
     }
-    updateAiModeName();
   }
 }
 

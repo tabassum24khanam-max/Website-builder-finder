@@ -226,18 +226,24 @@ scripts/paypal-setup.js    CLI version of the one-click PayPal setup now also
 astoria-test.js, batch-test.js, loctest.js, test-locality.js
                            Legacy manual test scripts from early development
                            (testing discovery against specific real
-                           locations). Not part of the served app. Safe to
-                           ignore; ask the owner before deleting them.
+                           locations). They SPEND REAL CREDITS when a key is
+                           set. Not part of the served app; use `npm test`
+                           instead. Ask the owner before deleting them.
+tests/                     `npm test`, see below. Not in the Docker image
 ```
 
 **No build step.** There's no webpack/vite/bundler — `public/index.html` is
 served as-is by Express's static file middleware. Edit it directly.
 
-**No test suite.** There is no `npm test`. Verification in this project has
-been: syntax-check with `node -c`, boot the server locally, and drive it with
-a real headless browser (Playwright is pre-installed in this environment at
-`/opt/pw-browsers`) to click through the actual flow. If you add automated
-tests, that would be a genuine improvement — just isn't there yet.
+**Tests: `npm test`** (since 1 January 2027, about two minutes). 47 files in
+`tests/` run the real app against a made-up outside world: PayPal, Google
+(Serper), the AI, mail, maps and websites. Nothing is spent and nothing reaches
+the internet, and keys or a `.env` on the computer are ignored. Part of them
+click through the app in a real browser, phone and laptop; they need Playwright
+and are left out without it. `tests/README.md` says what each one proves and
+how to write a new one. **Run them before every push to the live branch, and
+add one for every mistake you fix.** They cannot tell whether Google, PayPal or
+DeepSeek changed something: that needs one real search or test payment.
 
 ---
 
@@ -454,6 +460,7 @@ follow them to avoid re-introducing already-fixed problems:
   build step — a broken `<script>` tag breaks the entire app silently (check
   with `node -c` after extracting the inline script, and check for duplicate
   element IDs, both of which are cheap and have caught real mistakes here).
+- **Run `npm test` before every push to the live branch**, and say so if one fails.
 - **Verify claims by actually running the app**, not just by reading the
   code and assuming it works — this project has a working pattern of
   booting the server locally with a throwaway `DATA_DIR`, then driving it
@@ -574,3 +581,4 @@ Serper is the only real cost: about $1 per 1,000 credits, a map view is 3 credit
 - **The website behind an e-mail address** (`mailSite` in `agent/own-site.js`): info@shop.com may mean shop.com is theirs. The page is read before it counts. Measured on 104 real businesses: 39 had a website that way, 33 of them nobody would have guessed. Mail providers (`WEBMAIL`, `INTERNET_COMPANIES`) are left out, misspelt ones ("gamil.com") and addresses whose domain gets no mail are dropped, and a hotel group's, ministry's or university's address (`isBigHouse`) drops the business.
 - **Ladies' salons:** the free map calls every salon "Barber", so the name decides (`ONLY_WOMEN` in `agent/categories.js`).
 - **A pin is enough:** a search with coordinates works also when no map knows a name for the spot.
+- **The AI option** is now one sentence with a tick ("Let an AI check every business too"); without the plan for it, it says "Starter" and a tap opens the plans, like the locked distances do. The old names "AI Search" / "AI Deep Research" made the normal search look as if it used AI.

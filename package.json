@@ -4,7 +4,8 @@
   "description": "AI-powered lead generation agent — finds local businesses that need websites",
   "main": "server.js",
   "scripts": {
-    "start": "node server.js"
+    "start": "node server.js",
+    "test": "node tests/run.js"
   },
   "dependencies": {
     "@mapbox/vector-tile": "^3.0.0",
