@@ -12,6 +12,7 @@ const { TIERS, getTier } = require('../db/tiers');
 const serperPool = require('../agent/serper-pool');
 const { serperCredits, aiKey } = require('../lib/key-check');
 const paypal = require('../agent/paypal-client');
+const backups = require('../lib/restore');
 
 const router = express.Router();
 
@@ -111,6 +112,7 @@ router.get('/backup', requireOwner, async (req, res) => {
   const tmpPath = path.join(os.tmpdir(), `leadhunter-backup-${Date.now()}-${Math.round(Math.random() * 1e9)}.db`);
   try {
     await db.backup(tmpPath);
+    logAdminAction('backup', null, null);
     const stamp = new Date().toISOString().slice(0, 10);
     res.download(tmpPath, `leadhunter-backup-${stamp}.db`, () => {
       fs.unlink(tmpPath, () => {}); // best-effort cleanup regardless of download outcome
@@ -120,6 +122,23 @@ router.get('/backup', requireOwner, async (req, res) => {
     res.status(500).json({ error: 'Backup failed: ' + e.message });
   }
 });
+
+// Putting a backup back takes two steps: send the file and see what is in it, then
+// say yes. See lib/restore.js for what it replaces and what it leaves alone.
+const restoreStep = work => async (req, res) => {
+  try { res.json(await work(req)); }
+  catch (e) {
+    req.resume(); // read what is still coming, or the browser shows "connection lost" instead of the reason
+    if (!(e instanceof backups.Refused)) console.error('Restore:', e);
+    res.status(e.status || 500).json({ error: e instanceof backups.Refused ? e.message : 'The file did not arrive completely. Please try again.' });
+  }
+};
+// The one who pressed the button has another account number in the backup.
+const stayLoggedIn = (req, result) => { req.session.userId = q.getUserByEmail.get(req.user.email).id; return result; };
+router.get('/restore', requireOwner, (req, res) => res.json({ undo: backups.undoable(), lastBackup: q.lastAdminAction.get('backup') || null }));
+router.post('/restore', requireOwner, restoreStep(req => backups.receive(req)));
+router.post('/restore/undo', requireOwner, restoreStep(async req => stayLoggedIn(req, await backups.undo())));
+router.post('/restore/:id', requireOwner, restoreStep(async req => stayLoggedIn(req, await backups.restore(req.params.id))));
 
 // One-click equivalent of scripts/paypal-setup.js, run server-side so the
 // (possibly live) PAYPAL_CLIENT_SECRET never has to leave Railway to set up

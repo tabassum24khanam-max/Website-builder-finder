@@ -378,6 +378,7 @@ const q = {
   deleteSessionsForUser: db.prepare('DELETE FROM sessions WHERE data LIKE ?'),
 
   insertAdminAction: db.prepare('INSERT INTO admin_actions (action, target_user_id, target_email, detail) VALUES (@action, @target_user_id, @target_email, @detail)'),
+  lastAdminAction: db.prepare('SELECT created_at FROM admin_actions WHERE action = ? ORDER BY id DESC LIMIT 1'),
   listAdminActions: db.prepare('SELECT * FROM admin_actions ORDER BY id DESC LIMIT 100'),
   getContactById: db.prepare('SELECT * FROM contacts WHERE id = ?'),
   markContactReplied: db.prepare('UPDATE contacts SET replied_at = CURRENT_TIMESTAMP, reply_text = @reply_text WHERE id = @id'),

@@ -2098,11 +2098,15 @@
           <div class="page-title">Owner Dashboard<span class="owner-badge">Owner-only</span></div>
           <div class="page-sub">Users, revenue, and inbound messages across the whole app</div>
         </div>
-        <div class="flex gap-8">
-          <button class="btn btn-ghost btn-sm" onclick="downloadOwnerBackup()" title="Downloads a full database snapshot — useful before migrating to a new Railway project/volume">⬇ Download backup</button>
+        <div class="flex gap-8" style="flex-wrap:wrap;">
+          <button class="btn btn-ghost btn-sm" onclick="downloadOwnerBackup()" title="Saves everything in the app (customers, searches, leads, messages) as one file on this device">⬇ Download backup</button>
+          <button class="btn btn-ghost btn-sm" onclick="document.getElementById('owner-restore-file').click()" title="Puts a backup file back into the app. You see what is in it first.">⬆ Restore backup</button>
           <button class="btn btn-ghost btn-sm" onclick="loadOwnerData()">↻ Refresh</button>
+          <input type="file" id="owner-restore-file" aria-label="Backup file to restore" style="display:none" onchange="sendOwnerBackup(this.files[0]); this.value = '';">
         </div>
       </div>
+
+      <div class="panel" id="owner-backup-box" role="status" style="display:none;font-size:13.5px;line-height:1.6;"></div>
 
       <div class="owner-stat-grid" id="owner-stats">
         <div class="owner-stat-card"><div class="owner-stat-value">—</div><div class="owner-stat-label">Loading…</div></div>
@@ -2113,7 +2117,7 @@
         <div style="font-size:12px;font-weight:600;color:var(--text-dim);margin-bottom:8px;text-transform:uppercase;letter-spacing:0.4px;">Serper accounts</div>
         <div id="owner-serper-accounts" style="display:flex;flex-direction:column;gap:6px;margin-bottom:20px;"></div>
         <div style="font-size:12px;font-weight:600;color:var(--text-dim);margin-bottom:8px;text-transform:uppercase;letter-spacing:0.4px;">Setup checklist</div>
-        <div id="owner-setup-status" style="display:flex;flex-direction:column;gap:6px;margin-bottom:20px;"></div>
+        <div style="display:flex;flex-direction:column;gap:6px;margin-bottom:20px;"><div id="owner-last-backup"></div><div id="owner-setup-status" style="display:flex;flex-direction:column;gap:6px;"></div></div>
         <div style="font-size:12px;font-weight:600;color:var(--text-dim);margin-bottom:8px;text-transform:uppercase;letter-spacing:0.4px;">PayPal</div>
         <div id="owner-paypal-status" style="display:flex;flex-direction:column;gap:6px;margin-bottom:14px;"></div>
         <button class="btn btn-ghost btn-sm" onclick="runPaypalSetup()">⚙ Generate Product + Plans + Webhook</button>
@@ -4206,6 +4210,64 @@ function downloadOwnerBackup() {
   // A plain navigation (not fetch) so the browser handles the file download
   // itself — the session cookie rides along automatically since it's same-origin.
   window.open('/api/owner/backup', '_blank');
+  setTimeout(loadOwnerBackup, 4000); // the checklist shows when the last one was made
+}
+
+// What the backup box says, with a button for each answer.
+function ownerBackupSay(html, ...buttons) {
+  const box = document.getElementById('owner-backup-box');
+  box.innerHTML = `<div>${html}</div>`;
+  const row = Object.assign(document.createElement('div'), { className: 'flex gap-8' });
+  row.style.cssText = 'flex-wrap:wrap;margin-top:12px;';
+  for (const [label, run, main] of buttons) row.append(Object.assign(document.createElement('button'), { className: `btn btn-sm ${main ? 'btn-amber' : 'btn-ghost'}`, textContent: label, onclick: run }));
+  if (buttons.length) box.append(row);
+  box.style.display = 'block';
+  return box;
+}
+const ownerBackupHide = () => { document.getElementById('owner-backup-box').style.display = 'none'; };
+const ownerBackupBad = text => ownerBackupSay(`<span style="color:var(--red)">${escHtml(text)}</span>`, ['OK', () => { ownerBackupHide(); loadOwnerBackup(); }]);
+const plural = (n, one, many = one + 's') => `${Number(n).toLocaleString()} ${n === 1 ? one : many}`;
+const backupWords = c => `${plural(c.accounts, 'account')}, ${plural(c.searches, 'search', 'searches')} and ${plural(c.leads, 'lead')}`;
+
+// First the file goes up and we say what is in it. Nothing changes before "Yes".
+function sendOwnerBackup(file) {
+  if (!file) return;
+  const x = new XMLHttpRequest(); // fetch cannot show how far an upload is
+  x.open('POST', '/api/owner/restore');
+  x.setRequestHeader('Content-Type', 'application/octet-stream');
+  const stop = ['Cancel', () => { x.abort(); ownerBackupHide(); }];
+  ownerBackupSay('Uploading the file…', stop).scrollIntoView({ block: 'nearest' });
+  x.upload.onprogress = e => { if (e.lengthComputable) document.querySelector('#owner-backup-box div').textContent = e.loaded < e.total ? `Uploading the file… ${Math.round(100 * e.loaded / e.total)}%` : 'Checking the file…'; };
+  x.onerror = () => ownerBackupBad('The upload was cut off. Check your connection and try again.');
+  x.onload = () => {
+    let r = {}; try { r = JSON.parse(x.responseText); } catch (_) {}
+    if (x.status !== 200) return ownerBackupBad(r.error || 'The file could not be sent. Please try again.');
+    ownerBackupSay(`<strong>In this backup${r.backup.newest ? ` (last used ${fmtDate(r.backup.newest)})` : ''}:</strong> ${backupWords(r.backup)}.<br><strong>In the app now:</strong> ${backupWords(r.now)}.<br>
+      The backup replaces what is in the app now. Everybody keeps their password. You can undo it for 7 days.`,
+      ['Yes, restore this backup', () => runOwnerRestore(r.id), true], ['Cancel', ownerBackupHide]);
+  };
+  x.send(file);
+}
+
+async function runOwnerRestore(which) {
+  ownerBackupSay(which === 'undo' ? 'Putting everything back as it was…' : 'Restoring…');
+  try {
+    const r = await ownerCall('POST', `/restore/${which}`, {});
+    const note = which === 'undo' ? 'Everything is back as it was before the restore.' : `Done. The app now has ${backupWords(r)}.${r.ownerWasThere ? '' : ` Your own account (${state.currentUser.email}) was not in this backup, so your own searches and leads are not in it either.`}`;
+    try { sessionStorage.setItem('lh_after', 'restored ' + note); } catch (_) {}
+    location.reload(); // every page shows the restored data then
+  } catch (e) { ownerBackupBad(e.message); }
+}
+
+// Offers to undo a restore of the last 7 days, and shows when the last backup was made.
+async function loadOwnerBackup() {
+  const r = await ownerCall('GET', '/restore').catch(() => null);
+  if (!r) return;
+  const days = r.lastBackup ? Math.floor((Date.now() - asDate(r.lastBackup.created_at)) / 864e5) : null;
+  document.getElementById('owner-last-backup').innerHTML = healthRow(days !== null && days < 8, 'Last backup', days === null ? 'never. Press "Download backup" above once a week and keep the file.' : days < 1 ? 'today' : `${plural(days, 'day')} ago${days < 8 ? '' : '. Time for a new one: press "Download backup" above.'}`);
+  if (!r.undo || document.getElementById('owner-backup-box').style.display !== 'none') return;
+  ownerBackupSay(`A backup was restored on ${fmtDate(r.undo.at)}. If that was a mistake, you can go back to what was there before, until ${fmtDate(r.undo.until)}.`,
+    ['Undo the restore', () => ownerBackupSay('Go back to what was in the app before the restore? Anything new since then is taken out again.', ['Yes, undo the restore', () => runOwnerRestore('undo'), true], ['Cancel', ownerBackupHide])]);
 }
 
 // Each section fetches and renders independently rather than behind one
@@ -4225,6 +4287,7 @@ async function loadOwnerData() {
   loadOwnerAudit();
   loadOwnerClaude();
   loadOwnerAIUsage();
+  loadOwnerBackup();
 
   apiFetch('/api/owner/billing-health').then(r => r.json()).then(renderOwnerHealth).catch(e => {
     document.getElementById('owner-serper-accounts').innerHTML = `<div class="text-dim" style="font-size:13px;">Could not load health data: ${escHtml(e.message)}</div>`;
@@ -6141,6 +6204,7 @@ async function init() {
   // Signed up from the price list: open it again so the plan can be chosen.
   let after = null; try { after = sessionStorage.getItem('lh_after'); sessionStorage.removeItem('lh_after'); } catch (_) {}
   if (user && !user.isGuest && after === 'plans') openUpgrade();
+  if (user && user.isOwner && /^restored /.test(after || '')) setTimeout(() => { navigateTo('owner'); ownerBackupSay('✅ ' + escHtml(after.slice(9)), ['OK', () => { ownerBackupHide(); loadOwnerBackup(); }]); }); // after the Start page has opened by itself
 })();
 </script>
 </body>
