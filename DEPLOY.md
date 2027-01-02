@@ -23,6 +23,8 @@ On a paid plan, open the service's **Backups** tab too and switch on the **Daily
 Service → **Settings → Networking → Generate Domain**. Copy the URL (e.g. `https://xxx.up.railway.app`).
 
 ## 4. Variables (Service → Variables)
+The first part of `.env.example` has all names, with everything filled in that is not secret. Railway suggests them, or paste that part into the **RAW Editor**. Then type the secret ones there. What is still missing stands in the deploy log under **MISSING SETTINGS**.
+
 Required:
 | Name | Value |
 |---|---|

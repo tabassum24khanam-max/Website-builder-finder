@@ -26,7 +26,8 @@ automatically. Results stream in live; everything is saved and exportable to
 
 ```bash
 npm install
-cp .env.example .env    # optional — the app also runs with NO keys at all
+cp .env.example .env    # optional: the app also runs with NO keys at all
+                        # in .env set DATA_DIR=. and NODE_ENV=development
 npm start               # → http://localhost:3000
 ```
 

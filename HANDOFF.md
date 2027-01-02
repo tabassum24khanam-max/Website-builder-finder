@@ -235,7 +235,7 @@ tests/                     `npm test`, see below. Not in the Docker image
 **No build step.** There's no webpack/vite/bundler — `public/index.html` is
 served as-is by Express's static file middleware. Edit it directly.
 
-**Tests: `npm test`** (since 1 January 2027, about two minutes). 48 files in
+**Tests: `npm test`** (since 1 January 2027, about two minutes). 49 files in
 `tests/` run the real app against a made-up outside world: PayPal, Google
 (Serper), the AI, mail, maps and websites. Nothing is spent and nothing reaches
 the internet, and keys or a `.env` on the computer are ignored. Part of them

@@ -36,6 +36,7 @@ Run all of them before every push to the live branch. A change that breaks one o
 | `with-and-without-ai` | the same search with and without AI |
 | `search-…`, `time-limit-…`, `stopped-by-deploy` | services that are down, hang or find nothing; Stop; a new version going live in the middle |
 | `shared-memory` | remembered answers, and how much room they take on a small disk |
+| `missing-settings` | a missing setting is named at the start; no secret in `.env.example` |
 | `restore`, `downloads` | Restore backup; the Excel and PDF files |
 | `claude-connection`, `sender-addon` | Claude connected to the app; the add-on that sends WhatsApp messages |
 | `customer-journey-…`, `start-page`, `screens-…` | the app in a real browser, phone and laptop |

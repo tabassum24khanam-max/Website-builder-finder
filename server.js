@@ -802,11 +802,7 @@ app.post('/api/contact', contactLimiter, (req, res) => {
 function bootstrapOwner() {
   const email = ownerEmail();
   const password = process.env.OWNER_PASSWORD;
-  if (!email) { console.log('  ⚠️  OWNER_EMAIL not set — there will be no owner/admin access.\n'); return; }
-  if (!password) {
-    console.log(`  ⚠️  OWNER_PASSWORD not set — the owner account (${email}) is NOT auto-created. Set OWNER_PASSWORD in Railway Variables.\n`);
-    return;
-  }
+  if (!email || !password) return; // lib/missing-settings.js says so
   if (password.length < 10) { console.log('  ⚠️  OWNER_PASSWORD must be at least 10 characters — skipped.\n'); return; }
   const bcrypt = require('bcryptjs');
   const fs = require('fs');
@@ -858,19 +854,15 @@ server.listen(PORT, () => {
   console.log(`  ║   Open: http://localhost:${PORT}            ║`);
   console.log('  ╚══════════════════════════════════════════╝\n');
   const ai = require('./agent/ai-client').getAI();
-  if (!ai) {
-    console.log('  ⚠️  No AI key set (DEEPSEEK_API_KEY or OPENAI_API_KEY) — AI phone hunting and AI deep search are off.\n');
-  } else {
-    console.log(`  ✅ AI provider: ${ai.provider} (model: ${ai.model})\n`);
-  }
+  if (ai) console.log(`  ✅ AI provider: ${ai.provider} (model: ${ai.model})\n`);
   const serperKeys = require('./agent/serper-pool').loadKeys();
   if (serperKeys.length > 1) {
     console.log(`  ✅ Serper account pool: ${serperKeys.length} keys (auto-rotates on credit exhaustion)\n`);
   } else if (serperKeys.length === 1) {
     console.log('  ℹ️  Serper: 1 key set — add SERPER_API_KEY_2, _3, ... for automatic fallback accounts.\n');
-  } else {
-    console.log('  ⚠️  No SERPER_API_KEY set — discovery falls back to OpenStreetMap (lower quality).\n');
   }
+  const missing = require('./lib/missing-settings').report();
+  if (missing) console.log(missing);
 });
 
 // Every deploy stops the old version with SIGTERM. Give customers whose search
